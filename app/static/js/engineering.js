@@ -74,7 +74,7 @@ function axisMarkup(axis,config){
     ? `<div class="reference-guidance" data-runtime="reference-guidance"></div><div class="row"><button data-reference="zero" type="button">Set current position as 0</button><button data-reference="clear" type="button">Clear position reference</button></div>`
     : `<div class="reference-guidance" data-runtime="reference-guidance"></div><div class="row"><button data-reference="set" type="button">Set current angle…</button><button data-reference="zero" type="button" title="This tells RealLines that the camera is currently at 0° on this axis.">Set this position as 0°</button><button data-reference="clear" type="button">Clear position reference</button></div>`;
   const encoderDiagnostics=`<div class="form-error encoder-alert" data-runtime="encoder-alert"></div><details class="technical-details"><summary>Advanced encoder diagnostics</summary><div class="small" data-runtime="encoder-diagnostics"></div></details>`;
-  const angularConfig=isAngle?`<div class="axis-config">
+  const angularConfig=isAngle?`${encoder?referenceControls:''}<details class="technical-details"><summary>Advanced encoder configuration</summary><div class="axis-config">
     <label>Direction<select data-mapping="direction"><option value="1"${mapping.direction===1?' selected':''}>Normal</option><option value="-1"${mapping.direction===-1?' selected':''}>Reversed</option></select></label>
     <label>Angle offset / live trim (°)<input data-mapping="offset" type="number" step="0.01" value="${cleanNumber(mapping.offset,6)}"></label>
     <div class="row compact-actions">${[-1,-.1,-.01,.01,.1,1].map(step=>`<button data-mapping-step="offset" data-step="${step}" type="button">${cleanStepLabel(step)}°</button>`).join('')}</div>
@@ -88,15 +88,12 @@ function axisMarkup(axis,config){
       <div class="small">Tracking resolution: <strong>${format(degreesPerCount,6)}° per encoder count</strong></div>
       ${gpioDraft}
       <div class="small"${rotaryEncoder?'':' hidden'}>Expected wiring: A GPIO${sc.pin_a??'—'} · B GPIO${sc.pin_b??'—'}. Requires the Raspberry Pi encoder device-tree overlay and exclusive ownership of these pins. Reboot after enabling it.</div>
-      ${referenceControls}${encoderDiagnostics}
+
     </div>
-  </div>`:'';
+  </div></details>${encoder?encoderDiagnostics:''}`:'';
   const zoomConfig=zoomPosition?`<div class="axis-config zoom-position-config">
-    <label>Direction<select data-mapping="direction"><option value="1"${mapping.direction===1?' selected':''}>Normal</option><option value="-1"${mapping.direction===-1?' selected':''}>Reversed</option></select></label>
-    <label>Encoder pulses per revolution (PPR)<input type="number" value="${mapping.ppr}" disabled></label>
-    <div class="property-stat"><span>Encoder resolution</span><strong>×4 — Full resolution</strong></div>
-    ${gpioDraft}${referenceControls}
-    <section class="zoom-fov-development"><h4>Temporary live FOV mapping — Development</h4>
+    ${referenceControls}
+    <section class="zoom-fov-development"><h4>Live FOV endpoints</h4>
       <div class="kv"><div>Current relative count</div><div data-runtime="zoom-fov-count">—</div><div>Current live FOV</div><div data-runtime="zoom-live-fov">—</div><div>FOV source</div><div data-runtime="zoom-fov-source">Manual / Profile</div><div>Wide captured</div><div data-runtime="zoom-wide-point">—</div><div>Tight captured</div><div data-runtime="zoom-tight-point">—</div><div>Curve correction</div><div data-runtime="zoom-curve">0.000</div></div>
       <label>Wide FOV — temporary test value (°)<input data-zoom-fov-input="wide" type="text" inputmode="decimal" autocomplete="off" value="${wideFov}"></label>
       <div class="row compact-actions">${[-1,-.1,.1,1].map(step=>`<button data-zoom-fov-step="wide" data-step="${step}" type="button"${zoomFov.wide?'':' disabled'}>${step>0?'+':''}${step.toFixed(1)}</button>`).join('')}</div>
@@ -106,7 +103,13 @@ function axisMarkup(axis,config){
       <div class="row"><button data-zoom-fov-save="tight" type="button">Save Tight FOV</button><button data-zoom-fov-capture="tight" type="button">Capture position as TIGHT</button></div>
       <p class="small">Saved FOV values persist per setup profile. Encoder counts remain session-only: reference Zoom and capture both physical endpoints again after restarting.</p>
       <strong data-runtime="zoom-fov-status" class="status-warn">NOT CALIBRATED</strong>
-    </section>${encoderDiagnostics}
+    </section>
+    <details class="technical-details"><summary>Advanced Zoom encoder configuration</summary><div class="axis-config">
+    <label>Direction<select data-mapping="direction"><option value="1"${mapping.direction===1?' selected':''}>Normal</option><option value="-1"${mapping.direction===-1?' selected':''}>Reversed</option></select></label>
+    <label>Encoder pulses per revolution (PPR)<input type="number" value="${mapping.ppr}" disabled></label>
+    <div class="property-stat"><span>Encoder resolution</span><strong>×4 — Full resolution</strong></div>
+    ${gpioDraft}
+    </div></details>${encoderDiagnostics}
   </div>`:'';
   return `<article class="axis-card" data-axis="${axis}">
     <div class="axis-heading"><h3>${axis.toUpperCase()}</h3><span class="axis-health" data-runtime="health"></span></div>
@@ -577,11 +580,12 @@ function connectionStatus(status,detail){
 }
 
 connectState(renderState,'engineering',connectionStatus);
-refreshBrowserMetrics();setInterval(refreshBrowserMetrics,2000);
-refreshStability();setInterval(refreshStability,1000);
-refreshRuntimeProfile();setInterval(refreshRuntimeProfile,2000);
-refreshHdmi();setInterval(refreshHdmi,2000);
-refreshNative();setInterval(refreshNative,2000);
-async function refreshSystem(){try{const system=await api('/api/system');byId('system').innerHTML=Object.entries(system).map(([key,value])=>`<div>${escapeHtml(key)}</div><div>${escapeHtml(value)}</div>`).join('');}catch(error){byId('system').textContent=`System information unavailable: ${error}`;logFrontend('engineering','system_fetch_error',{error:String(error)});}}refreshSystem();setInterval(refreshSystem,5000);
-refreshNetwork();setInterval(refreshNetwork,5000);
+const backgroundPollMs={stability:2500,diagnostics:5000,hdmi:5000,network:10000,system:10000};
+refreshBrowserMetrics();setInterval(refreshBrowserMetrics,backgroundPollMs.diagnostics);
+refreshStability();setInterval(refreshStability,backgroundPollMs.stability);
+refreshRuntimeProfile();setInterval(refreshRuntimeProfile,backgroundPollMs.diagnostics);
+refreshHdmi();setInterval(refreshHdmi,backgroundPollMs.hdmi);
+refreshNative();setInterval(refreshNative,backgroundPollMs.diagnostics);
+async function refreshSystem(){try{const system=await api('/api/system');byId('system').innerHTML=Object.entries(system).map(([key,value])=>`<div>${escapeHtml(key)}</div><div>${escapeHtml(value)}</div>`).join('');}catch(error){byId('system').textContent=`System information unavailable: ${error}`;logFrontend('engineering','system_fetch_error',{error:String(error)});}}refreshSystem();setInterval(refreshSystem,backgroundPollMs.system);
+refreshNetwork();setInterval(refreshNetwork,backgroundPollMs.network);
 refreshPowerStatus();setInterval(refreshPowerStatus,10000);

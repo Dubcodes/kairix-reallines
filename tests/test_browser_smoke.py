@@ -81,13 +81,14 @@ class RealBrowserSmokeCase(unittest.TestCase):
     def test_engineering_pico_settings_persist_and_power_is_locked_on_http(self):
         page = self.page
         page.goto(f"{self.base}/engineering")
+        page.get_by_text("Advanced — Pico data processing and telemetry", exact=True).click()
         page.wait_for_selector("#picoProcessingMode:not([disabled])")
         page.select_option("#picoProcessingMode", "every")
         page.fill("#picoEveryRate", "450")
         page.fill("#picoBufferCapacity", "128")
         page.click("#savePicoProcessing")
         page.wait_for_function("document.querySelector('#picoProcessingFeedback').textContent === 'Confirmed'")
-        page.reload();page.wait_for_selector("#picoProcessingMode:not([disabled])")
+        page.reload();page.get_by_text("Advanced — Pico data processing and telemetry", exact=True).click();page.wait_for_selector("#picoProcessingMode:not([disabled])")
         self.assertEqual(page.input_value("#picoProcessingMode"), "every", page.text_content("#uiStatus") + " " + (page.get_attribute("#uiStatus", "title") or ""))
         self.assertEqual(page.input_value("#picoEveryRate"), "450")
         self.assertTrue(page.is_disabled('[data-power-action="reboot"]'))
@@ -95,13 +96,29 @@ class RealBrowserSmokeCase(unittest.TestCase):
 
     def test_engineering_profile_creation_and_failed_action_feedback(self):
         page = self.page
-        page.goto(f"{self.base}/engineering");page.wait_for_selector("#newProfile:not([disabled])")
+        page.goto(f"{self.base}/engineering")
+        page.get_by_text("Advanced — Setup profiles", exact=True).click()
+        page.get_by_text("Advanced — Pico data processing and telemetry", exact=True).click()
+        page.wait_for_selector("#newProfile:not([disabled])")
         page.click("#newProfile");page.fill("#dialogInput", "Browser Rig");page.click("#dialogAccept")
         page.wait_for_function("document.querySelector('#profileName').value === 'Browser Rig'")
         page.route("**/api/pico/processing", lambda route: route.abort())
         page.click("#savePicoProcessing")
         page.wait_for_function("document.querySelector('#picoProcessingFeedback').textContent === 'Failed'")
         self.assertFalse(page.is_disabled("#savePicoProcessing"))
+
+    def test_engineering_mobile_starts_with_demo_controls_and_collapses_advanced_tools(self):
+        page = self.page
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.goto(f"{self.base}/engineering")
+        page.wait_for_selector("#trackingAxes .axis-card")
+        for selector in (".setup-overview", "#fieldReadiness", "#trackingAxes", "#developmentOverrides", "#hdmiStatus"):
+            self.assertTrue(page.locator(selector).is_visible(), selector)
+        self.assertFalse(page.locator("#picoProcessingMode").is_visible())
+        self.assertFalse(page.locator("#runtimeProfile").is_visible())
+        self.assertTrue(page.get_by_text("Advanced — Pico data processing and telemetry", exact=True).is_visible())
+        page.get_by_text("Advanced — Pico data processing and telemetry", exact=True).click()
+        self.assertTrue(page.locator("#picoProcessingMode").is_visible())
 
     def test_manual_dot_observation_selection_survives_camera_movement(self):
         page = self.page

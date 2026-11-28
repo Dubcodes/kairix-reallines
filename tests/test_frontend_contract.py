@@ -365,10 +365,10 @@ class FrontendContractCase(unittest.TestCase):
         self.assertIn("tracking?.warnings", control)
         self.assertIn("Tracking is still operating", control)
         self.assertNotIn("trackingIntegrityWarning", gfx)
-        self.assertIn("Ground Plane Adjustment", engineering_html)
+        self.assertIn("Ground plane adjustment", engineering_html)
         self.assertIn('id="groundOffset"', engineering_html)
         self.assertIn("ground_offset_mm", engineering)
-        self.assertIn("Optional IMU Assistance", engineering_html)
+        self.assertIn("Optional IMU assistance", engineering_html)
         self.assertIn("IMU-assisted movement calibration", calibration_html)
         self.assertIn("Manual calibration above always remains available", calibration_html)
 
@@ -408,7 +408,7 @@ class FrontendContractCase(unittest.TestCase):
         self.assertIn("×4 — Full resolution", engineering)
         self.assertIn("Encoder data was lost. Set the lens position again.", engineering)
         self.assertIn("zoomPosition?", engineering)
-        self.assertIn("Temporary live FOV mapping — Development", engineering)
+        self.assertIn("Live FOV endpoints", engineering)
         self.assertIn("Capture position as WIDE", engineering)
         self.assertIn("Save Wide FOV", engineering)
         self.assertIn("Capture position as TIGHT", engineering)
@@ -494,7 +494,7 @@ class FrontendContractCase(unittest.TestCase):
             "Setup &amp; System", "Camera Setup", "Open Camera Calibration",
             "Open Graphics Editor", "Camera + Graphics Preview", "Graphics Output",
             "camera video is intentionally not included", "Graphics Output Safety",
-            "Camera Preview Source", "Advanced encoder diagnostics",
+            "Camera preview source", "Advanced encoder diagnostics",
             "Set this position as 0°",
         ):
             self.assertIn(text, engineering_html + engineering)
@@ -530,6 +530,23 @@ class FrontendContractCase(unittest.TestCase):
             "showMedia", "background",
         ):
             self.assertRegex(engineering_html + calibration_html + control_html, rf'id="{control_id}"')
+
+    def test_engineering_mobile_defaults_keep_essentials_open_and_advanced_tools_collapsed(self):
+        html = (STATIC / "engineering.html").read_text(encoding="utf-8")
+        source = (STATIC / "js" / "engineering.js").read_text(encoding="utf-8")
+        css = (STATIC / "css" / "common.css").read_text(encoding="utf-8")
+        for label in (
+            "Advanced — Setup profiles", "Advanced — Pico data processing and telemetry",
+            "Advanced — Tracking stability diagnostic", "Advanced — Graphics delivery diagnostics",
+            "Advanced — Native HDMI prototype", "Advanced — System power",
+        ):
+            self.assertIn(f"<summary>{label}</summary>", html)
+        self.assertNotIn("<details open><summary>Advanced", html)
+        self.assertIn("Advanced encoder configuration", source)
+        self.assertLess(source.index("${encoder?referenceControls:''}"), source.index("Advanced encoder configuration"))
+        self.assertIn("backgroundPollMs={stability:2500,diagnostics:5000,hdmi:5000,network:10000,system:10000}", source)
+        self.assertIn(".advanced-panel { order:20; }", css)
+        self.assertIn("min-height:44px", css)
 
     def test_state_and_system_payloads_cover_engineering_fields(self):
         with tempfile.TemporaryDirectory() as directory:
