@@ -22,6 +22,7 @@ import {calculateMovementCalibration} from '../app/static/js/calibration_contrac
 import {withoutObservation,replaceObservation,nudgeDotPointPx,pinnedObservation,shouldApplyOverlayRevision,calibrationViewportPresentation} from '../app/static/js/dot_lock.js';
 import {mergeOrderedFullState,mergeOrderedPose} from '../app/static/js/pose_order.js';
 import {buildDemoPreflight} from '../app/static/js/demo_preflight.js';
+import {applyDevelopmentPresentation,effectiveProvisionalGraphics} from '../app/static/js/development_presentation.js';
 
 test('older full state cannot roll back a newer pose',()=>{
   const current={pose_sequence:12,camera:{pan:12},tracking:{axes:{pan:{raw:12}}},scene:{background:'old'}};
@@ -161,6 +162,33 @@ test('field demo preflight distinguishes ready setup and demo-only states',()=>{
   assert.equal(buildDemoPreflight(state,network,null).find(item=>item.name.includes('references')).status,'UNVERIFIED / DEMO ONLY');
   network.conflicts=['eth0 overlaps hotspot'];
   assert.equal(buildDemoPreflight(state,network,null).find(item=>item.name.includes('Graphics')).status,'UNVERIFIED / DEMO ONLY');
+});
+
+test('development presentation overrides never falsify authoritative tracking',()=>{
+  const base={
+    engineering:{allow_provisional_gfx:true,development_overrides:{enabled:false,use_fixed_pose:true,manual_fov_enabled:true,fixed_pose:{x:1,y:9,z:2,pan:12,tilt:-4,roll:0,fov:42}}},
+    tracking:{valid:false,axes:{}},camera:{valid:false,fov:60},render_camera:{valid:false,fov:60},scene:{items:[]},
+  };
+  assert.equal(applyDevelopmentPresentation(base),base);
+  assert.equal(effectiveProvisionalGraphics(base),false,'stored preference is inert until the master switch is enabled');
+  const enabled={...base,engineering:{...base.engineering,development_overrides:{...base.engineering.development_overrides,enabled:true}}};
+  const presented=applyDevelopmentPresentation(enabled);
+  assert.notEqual(presented,enabled);
+  assert.equal(presented.render_camera.valid,true);
+  assert.equal(presented.render_camera.world_valid,false);
+  assert.equal(presented.render_camera.fov,42);
+  assert.equal(presented.tracking.valid,false);
+  assert.equal(enabled.render_camera.valid,false,'authoritative state is not mutated');
+  assert.equal(effectiveProvisionalGraphics(enabled),true);
+});
+
+test('manual FOV is presentation-only and normal mode restores the live camera',()=>{
+  const state={engineering:{allow_provisional_gfx:false,development_overrides:{enabled:true,use_fixed_pose:false,manual_fov_enabled:true,fixed_pose:{fov:35}}},tracking:{valid:true},render_camera:{valid:true,world_valid:true,fov:60}};
+  const presented=applyDevelopmentPresentation(state);
+  assert.equal(presented.render_camera.fov,35);
+  assert.equal(state.render_camera.fov,60);
+  const normal={...state,engineering:{...state.engineering,development_overrides:{...state.engineering.development_overrides,enabled:false}}};
+  assert.equal(applyDevelopmentPresentation(normal),normal);
 });
 
 test('Zoom FOV drafts survive live updates until successful capture', () => {

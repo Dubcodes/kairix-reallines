@@ -1,3 +1,5 @@
+import {effectiveProvisionalGraphics} from './development_presentation.js?v=world-media1';
+
 const result=(name,status,detail)=>({name,status,detail});
 const isHardware=source=>['pico_uart','quadrature_gpio','linux_rotary'].includes(source);
 
@@ -38,10 +40,10 @@ export function buildDemoPreflight(state,network,hdmi){
     :result('Venue calibration','NEEDS SETUP',world.status||'Capture views and solve the venue calibration'));
 
   const networkReady=network?.available&&network.engineering_urls?.length&&!network.conflicts?.length;
-  const projectionReady=state.camera?.world_valid||state.engineering?.allow_provisional_gfx===true;
-  const graphicsStatus=networkReady&&projectionReady?'READY':networkReady?'NEEDS SETUP':'UNVERIFIED / DEMO ONLY';
+  const calibrated=state.camera?.world_valid===true,override=effectiveProvisionalGraphics(state);
+  const graphicsStatus=networkReady&&calibrated?'READY':networkReady&&override?'UNVERIFIED / DEMO ONLY':networkReady?'NEEDS SETUP':'UNVERIFIED / DEMO ONLY';
   const detail=network?.conflicts?.length?network.conflicts.join(' · '):
-    networkReady?`${network.engineering_urls.length} reachable address(es)${hdmi?.operational_state==='rendering'?' · HDMI rendering':''}`:
+    networkReady?`${network.engineering_urls.length} reachable address(es)${override&&!calibrated?' · development presentation override active':''}${hdmi?.operational_state==='rendering'?' · HDMI rendering':''}`:
     'Network reachability has not been verified';
   checks.push(result('Graphics output accessibility',graphicsStatus,detail));
   return checks;

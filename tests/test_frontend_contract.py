@@ -177,7 +177,7 @@ class FrontendContractCase(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
         for name in ("common", "engineering", "engineering_contract", "calibration", "control", "editor", "render"):
             self.assertIn(f"node --check app/static/js/{name}.js", workflow)
-        for name in ("calibration_contract", "preview", "preview_media", "dot_lock", "dot_calibration_ui"):
+        for name in ("calibration_contract", "preview", "preview_media", "development_presentation", "dot_lock", "dot_calibration_ui"):
             self.assertIn(f"node --check app/static/js/{name}.js", workflow)
 
     def test_preview_and_clean_gfx_contracts_are_separate(self):
@@ -187,7 +187,8 @@ class FrontendContractCase(unittest.TestCase):
         gfx = (STATIC / "gfx.html").read_text(encoding="utf-8")
         self.assertIn('@app.get("/preview")', main)
         self.assertIn("PresentationSmoother", preview)
-        self.assertIn("renderScene(canvas,smoother.apply(state)", preview)
+        self.assertIn("const presented=applyDevelopmentPresentation(state)", preview)
+        self.assertIn("renderScene(canvas,smoother.apply(presented)", preview)
         self.assertIn("allowProvisional:true", preview)
         renderer = (STATIC / "js" / "render.js").read_text(encoding="utf-8")
         self.assertIn("state.render_camera", renderer)
@@ -313,10 +314,25 @@ class FrontendContractCase(unittest.TestCase):
         self.assertIn("export function projectionMode", render)
         self.assertIn("projectItemGeometry", control)
         self.assertIn("allowProvisional:true", control)
-        self.assertIn("state?.render_camera||state?.camera", control)
+        self.assertIn("applyDevelopmentPresentation(state)", control)
         self.assertNotIn("!camera?.valid||!camera?.world_valid", control)
-        self.assertIn("allowProvisional:state.engineering?.allow_provisional_gfx===true", gfx)
+        self.assertIn("effectiveProvisionalGraphics(state)", gfx)
         self.assertIn('"allow_provisional_gfx": False', state)
+
+    def test_development_overrides_are_explicit_and_reversible(self):
+        main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        state = (ROOT / "app" / "state.py").read_text(encoding="utf-8")
+        engineering = (STATIC / "js" / "engineering.js").read_text(encoding="utf-8")
+        engineering_html = (STATIC / "engineering.html").read_text(encoding="utf-8")
+        presentation = (STATIC / "js" / "development_presentation.js").read_text(encoding="utf-8")
+        self.assertIn('@app.patch("/api/development-overrides")', main)
+        self.assertIn('@app.post("/api/development-overrides/reset")', main)
+        self.assertIn('"enabled": False', state)
+        self.assertIn('id="developmentOverridesEnabled"', engineering_html)
+        self.assertIn('id="returnToNormal"', engineering_html)
+        self.assertIn("/api/development-overrides/reset", engineering)
+        self.assertIn("return {...state,render_camera:camera", presentation)
+        self.assertNotIn("tracking.valid=", presentation)
 
     def test_provisional_workflow_labels_are_clear(self):
         engineering = (STATIC / "js" / "engineering.js").read_text(encoding="utf-8")
@@ -433,7 +449,7 @@ class FrontendContractCase(unittest.TestCase):
         self.assertIn("drawGfxCalibrationOverlay", gfx)
         scene_call = "renderScene(c,presented"
         overlay_call = "drawGfxCalibrationOverlay(c,presented)"
-        self.assertIn("const presented=smoother.apply(state)", gfx)
+        self.assertIn("const presented=smoother.apply(applyDevelopmentPresentation(state))", gfx)
         self.assertIn(scene_call, gfx)
         self.assertIn(overlay_call, gfx)
         self.assertLess(gfx.index(scene_call), gfx.index(overlay_call), "GFX calibration overlay must share the same smoothed presentation frame")
@@ -504,7 +520,7 @@ class FrontendContractCase(unittest.TestCase):
         self.assertNotIn("five-unknown solve", readme)
         self.assertNotIn("Boolean(state.layouts)", engineering)
         self.assertIn("setupGraphics:{label:'Available',status:'ok'}", engineering)
-        self.assertIn("setupOutput:state.camera.world_valid||state.engineering.allow_provisional_gfx", engineering)
+        self.assertIn("setupOutput:state.camera.world_valid||effectiveProvisionalGraphics(state)", engineering)
         self.assertIn("{label:'Waiting',status:'warn'}", engineering)
 
         for control_id in (

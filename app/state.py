@@ -30,6 +30,13 @@ DEFAULT_CAMERA = {"source": "simulator", "x": 0.0, "y": 0.0, "z": 1.7, "pan": 0.
 DEFAULT_CALIBRATION = {"pan_direction": None, "tilt_direction": None, "marks": {}}
 DEFAULT_ENGINEERING = {"profile_name": "Development Simulator", "debug_enabled": True, "allow_provisional_gfx": False, "graphics_smoothing": "off", "preview_source": "none", "preview_url": "", "input_sources": {"pan": "simulator", "tilt": "simulator", "zoom": "simulator", "focus": "disabled"}}
 DEFAULT_SYNC = {"graphics_delay_ms": 0, "history_duration_seconds": 5.0}
+DEFAULT_DEVELOPMENT_OVERRIDES = {
+    "enabled": False,
+    "use_fixed_pose": False,
+    "manual_fov_enabled": False,
+    "fixed_pose": {"x": 0.0, "y": 0.0, "z": 1.7, "pan": 0.0, "tilt": -8.0,
+                   "roll": 0.0, "fov": 60.0},
+}
 
 
 def temporary_zoom_fov(current_count: int, wide_count: int, wide_fov: float, tight_count: int, tight_fov: float, curvature: float = 0.0) -> float:
@@ -150,6 +157,12 @@ class StateStore:
             self._save("engineering.json", self.engineering)
         self.profile_index = self._load_or_migrate_profiles(legacy_engineering_exists)
         self.profile = self._read_profile(self.profile_index["active_id"])
+        # Presentation-only development overrides are deliberately session-only.
+        # They never change tracking validity, calibration or encoder references.
+        self.development_overrides = deepcopy(DEFAULT_DEVELOPMENT_OVERRIDES)
+        self.development_overrides["fixed_pose"]["fov"] = float(
+            self.profile.get("camera", {}).get("fov", DEFAULT_CAMERA["fov"])
+        )
         self._tracking_fingerprint_cache: str | None = None
         self._rig_fingerprint_cache: str | None = None
         self._sync_calibration_from_profile()
@@ -1107,7 +1120,9 @@ class StateStore:
         }
         measured_targets = deepcopy(self.measured_targets)
         measured_targets["validation"] = {target["id"]: validate_measured_target(target) for target in measured_targets["targets"]}
-        return {"pose_sequence": self.pose_sequence, "pico_controller": self.pico_source_manager.pico_status() if getattr(self, "pico_source_manager", None) else {"connected": False, "enabled_axes": [], "processing_settings": deepcopy(self.pico_processing)}, "camera": camera, "live_camera": deepcopy(camera), "render_camera": render_camera, "sync": sync, "tracking": tracking, "zoom_fov": deepcopy(self.zoom_fov_mapping), "calibration_overlay": deepcopy(self.calibration_overlay), "profiles": {"active_id": self.profile_index["active_id"], "items": deepcopy(self.profile_index["profiles"]), "active": deepcopy(self.profile)}, "world_calibrations": world_state, "measured_targets": measured_targets, "scene": deepcopy(self.scene), "calibration": deepcopy(self.calibration), "engineering": deepcopy(self.engineering), "imu": self.imu_service.snapshot() if self.imu_service else {"optional": True, "enabled": False, "source": "disabled", "health": "DISABLED", "status": "Optional IMU assistance is off", "proposals": {"pan": None, "tilt": None}, "observations": {"pan": [], "tilt": []}}, "layouts": {"active_id": self.layout_index["active_id"], "items": deepcopy(self.layout_index["layouts"]), "dirty": self.layout_dirty, "save_error": self.layout_save_error}, "clients": len(self.clients), "transport": transport, "server_mono": now}
+        engineering = deepcopy(self.engineering)
+        engineering["development_overrides"] = deepcopy(self.development_overrides)
+        return {"pose_sequence": self.pose_sequence, "pico_controller": self.pico_source_manager.pico_status() if getattr(self, "pico_source_manager", None) else {"connected": False, "enabled_axes": [], "processing_settings": deepcopy(self.pico_processing)}, "camera": camera, "live_camera": deepcopy(camera), "render_camera": render_camera, "sync": sync, "tracking": tracking, "zoom_fov": deepcopy(self.zoom_fov_mapping), "calibration_overlay": deepcopy(self.calibration_overlay), "profiles": {"active_id": self.profile_index["active_id"], "items": deepcopy(self.profile_index["profiles"]), "active": deepcopy(self.profile)}, "world_calibrations": world_state, "measured_targets": measured_targets, "scene": deepcopy(self.scene), "calibration": deepcopy(self.calibration), "engineering": engineering, "imu": self.imu_service.snapshot() if self.imu_service else {"optional": True, "enabled": False, "source": "disabled", "health": "DISABLED", "status": "Optional IMU assistance is off", "proposals": {"pan": None, "tilt": None}, "observations": {"pan": [], "tilt": []}}, "layouts": {"active_id": self.layout_index["active_id"], "items": deepcopy(self.layout_index["layouts"]), "dirty": self.layout_dirty, "save_error": self.layout_save_error}, "clients": len(self.clients), "transport": transport, "server_mono": now}
 
     def pose_snapshot(self) -> dict[str, Any]:
         now = time.monotonic()
@@ -1219,6 +1234,60 @@ class StateStore:
             self._save("engineering.json", self.engineering)
             result = deepcopy(self.engineering)
         self.debug.app("engineering_settings_updated", allow_provisional_gfx=result["allow_provisional_gfx"], preview_source=result["preview_source"])
+        await self.broadcast_state()
+        return result
+
+    async def update_development_overrides(self, values: dict[str, Any], *, reset: bool = False) -> dict[str, Any]:
+        if reset:
+            candidate = deepcopy(DEFAULT_DEVELOPMENT_OVERRIDES)
+            candidate["fixed_pose"]["fov"] = float(self.profile.get("camera", {}).get("fov", 60.0))
+        else:
+            unknown = set(values) - {"enabled", "allow_provisional_gfx", "use_fixed_pose", "manual_fov_enabled", "fixed_pose"}
+            if unknown:
+                raise ValueError(f"Unknown development override: {sorted(unknown)[0]}")
+            candidate = deepcopy(self.development_overrides)
+            for key in ("enabled", "use_fixed_pose", "manual_fov_enabled"):
+                if key in values:
+                    if not isinstance(values[key], bool):
+                        raise ValueError(f"{key} must be boolean")
+                    candidate[key] = values[key]
+            if "allow_provisional_gfx" in values and not isinstance(values["allow_provisional_gfx"], bool):
+                raise ValueError("allow_provisional_gfx must be boolean")
+            if "fixed_pose" in values:
+                pose = values["fixed_pose"]
+                if not isinstance(pose, dict):
+                    raise ValueError("fixed_pose must be an object")
+                unknown_pose = set(pose) - {"x", "y", "z", "pan", "tilt", "roll", "fov"}
+                if unknown_pose:
+                    raise ValueError(f"Unknown fixed-pose field: {sorted(unknown_pose)[0]}")
+                limits = {
+                    "x": (-10000.0, 10000.0), "y": (-10000.0, 10000.0),
+                    "z": (-100.0, 1000.0), "pan": (-3600.0, 3600.0),
+                    "tilt": (-180.0, 180.0), "roll": (-360.0, 360.0),
+                    "fov": (0.01, 179.99),
+                }
+                fixed = deepcopy(candidate["fixed_pose"])
+                for key, value in pose.items():
+                    if isinstance(value, bool):
+                        raise ValueError(f"fixed_pose.{key} must be a finite number")
+                    try:
+                        number = float(value)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f"fixed_pose.{key} must be a finite number") from exc
+                    low, high = limits[key]
+                    if not math.isfinite(number) or not low <= number <= high:
+                        raise ValueError(f"fixed_pose.{key} must be finite and between {low:g} and {high:g}")
+                    fixed[key] = number
+                candidate["fixed_pose"] = fixed
+        async with self.lock:
+            self.development_overrides = candidate
+            if reset or "allow_provisional_gfx" in values:
+                self.engineering["allow_provisional_gfx"] = False if reset else values["allow_provisional_gfx"]
+                self._save("engineering.json", self.engineering)
+            result = deepcopy(candidate)
+        self.debug.app("development_overrides_updated", enabled=result["enabled"],
+                       use_fixed_pose=result["use_fixed_pose"],
+                       manual_fov_enabled=result["manual_fov_enabled"], reset=reset)
         await self.broadcast_state()
         return result
 

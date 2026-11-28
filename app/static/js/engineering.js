@@ -13,6 +13,7 @@ import {
 } from './engineering_contract.js?v=world-media1';
 import {runOperationFeedback} from './operation_feedback.js?v=world-media1';
 import {buildDemoPreflight} from './demo_preflight.js?v=world-media1';
+import {effectiveProvisionalGraphics} from './development_presentation.js?v=world-media1';
 
 window.__kairixEngineeringInitialized=true;
 const byId=id=>document.getElementById(id);
@@ -413,7 +414,7 @@ function renderSetupStatus(){
     setupReference:referenced?(suspicious.length?{label:'VERIFY COUNTS',status:'warn'}:{label:'Ready',status:'ok'}):{label:'Next step',status:'warn'},
     setupCalibration:state.camera.world_valid?(experimental?{label:'EXPERIMENTAL',status:'warn'}:suspicious.length?{label:'VERIFY ENCODERS',status:'warn'}:{label:'Ready',status:'ok'}):{label:'Next step',status:'warn'},
     setupGraphics:{label:'Available',status:'ok'},
-    setupOutput:state.camera.world_valid||state.engineering.allow_provisional_gfx?(experimental?{label:'DEVELOPMENT ONLY',status:'warn'}:{label:'Ready',status:'ok'}):{label:'Waiting',status:'warn'},
+    setupOutput:state.camera.world_valid||effectiveProvisionalGraphics(state)?(experimental||!state.camera.world_valid?{label:'DEVELOPMENT ONLY',status:'warn'}:{label:'Ready',status:'ok'}):{label:'Waiting',status:'warn'},
   };
   for(const [id,stage] of Object.entries(stages)){const element=byId(id);element.textContent=stage.label;element.className=`status-${stage.status}`;}
 }
@@ -439,6 +440,26 @@ function renderNetworkStatus(){
   renderDemoPreflight();
 }
 async function refreshNetwork(){try{networkState=await api('/api/network-status');renderNetworkStatus();}catch(error){networkState={available:false,interfaces:[],hotspot:{active:false},conflicts:[],engineering_urls:[],detail:String(error)};renderNetworkStatus();}}
+
+const developmentPoseIds={x:'developmentPoseX',y:'developmentPoseY',z:'developmentPoseZ',pan:'developmentPosePan',tilt:'developmentPoseTilt',roll:'developmentPoseRoll',fov:'developmentPoseFov'};
+function developmentOverrideDraft(){return{enabled:byId('developmentOverridesEnabled').checked,allow_provisional_gfx:byId('allowProvisionalGfx').checked,use_fixed_pose:byId('developmentFixedPose').checked,manual_fov_enabled:byId('developmentManualFov').checked,fixed_pose:Object.fromEntries(Object.entries(developmentPoseIds).map(([key,id])=>[key,Number(byId(id).value)]))};}
+async function saveDevelopmentOverrides(){byId('developmentOverridesError').textContent='';const result=await safe(()=>api('/api/development-overrides',{method:'PATCH',body:JSON.stringify({values:developmentOverrideDraft()})}));if(!result)byId('developmentOverridesError').textContent='Overrides were not applied. Check every fixed-pose value.';}
+async function returnToNormal(){byId('developmentOverridesError').textContent='';await safe(()=>api('/api/development-overrides/reset',{method:'POST'}));}
+function renderDevelopmentOverrides(){
+  const development=state.engineering.development_overrides||{},enabled=development.enabled===true,pose=development.fixed_pose||{},active=[];
+  if(enabled&&state.engineering.allow_provisional_gfx)active.push('PROVISIONAL GRAPHICS');
+  if(enabled&&development.use_fixed_pose)active.push('FIXED POSE FALLBACK');
+  if(enabled&&development.manual_fov_enabled)active.push('MANUAL FOV');
+  const master=byId('developmentOverridesEnabled');master.disabled=false;if(master!==document.activeElement)master.checked=enabled;
+  const controls=['allowProvisionalGfx','developmentFixedPose','developmentManualFov','saveDevelopmentOverrides',...Object.values(developmentPoseIds)];
+  for(const id of controls)byId(id).disabled=!enabled;
+  if(byId('allowProvisionalGfx')!==document.activeElement)byId('allowProvisionalGfx').checked=state.engineering.allow_provisional_gfx===true;
+  if(byId('developmentFixedPose')!==document.activeElement)byId('developmentFixedPose').checked=development.use_fixed_pose===true;
+  if(byId('developmentManualFov')!==document.activeElement)byId('developmentManualFov').checked=development.manual_fov_enabled===true;
+  for(const [key,id] of Object.entries(developmentPoseIds))if(byId(id)!==document.activeElement&&Number.isFinite(Number(pose[key])))byId(id).value=pose[key];
+  byId('returnToNormal').disabled=!enabled&&!state.engineering.allow_provisional_gfx&&!development.use_fixed_pose&&!development.manual_fov_enabled;
+  const status=byId('developmentOverridesStatus');status.textContent=enabled?(active.length?`ACTIVE · ${active.join(' · ')}`:'Enabled · no presentation bypass selected'):'Normal restrictions active';status.className=enabled?'status-warn':'status-ok';
+}
 
 const simulatorIds=['pan','tilt','fov','height'];
 function showSlider(id,value){byId(id+'Out').textContent=format(value,id==='height'?2:1)+(id==='height'?' m':id==='fov'?'°':' raw');}
@@ -484,7 +505,9 @@ byId('resetPicoProcessing').onclick=()=>savePicoProcessing({mode:'latest',latest
 async function refreshPowerStatus(){try{const status=await api('/api/system-power/status'),secure=status.request_secure===true,ready=secure&&status.configured&&status.helper_available&&!status.operation_pending;let message;if(status.last_operation?.status==='failed')message=`System action failed: ${status.last_operation.detail}`;else if(status.credential_status==='unreadable')message='Administrator credential is configured but unreadable by the RealLines service.';else if(status.credential_status==='malformed')message='Administrator credential configuration is malformed.';else if(!status.configured)message='Secure administration is not configured on this Pi.';else if(!status.helper_available)message='Privileged power helper is not installed or executable.';else if(!secure)message='HTTPS REQUIRED — power controls are disabled on this HTTP page.';else if(status.operation_pending)message=`System action ${status.last_operation?.status||'accepted'} — waiting for disconnect; completion is not yet confirmed.`;else message='Secure administration ready.';byId('powerSecurityStatus').textContent=message;byId('powerSecurityStatus').className=ready?'status-ok':'status-warn';byId('powerAdminSecret').disabled=!ready;document.querySelectorAll('[data-power-action]').forEach(button=>button.disabled=!ready);}catch(error){byId('powerSecurityStatus').textContent=`System-power status unavailable: ${error}`;}}
 async function requestPowerAction(action){const labels={restart_app:'restart the RealLines application',reboot:'reboot the Raspberry Pi',poweroff:'safely shut down the Raspberry Pi'},feedback=byId('powerActionFeedback'),errorNode=byId('powerActionError'),buttons=[...document.querySelectorAll('[data-power-action]')];if(location.protocol!=='https:'){errorNode.textContent='Direct HTTPS is required. No credential was sent.';return;}if(!confirm(`Confirm: ${labels[action]}?\n\nGraphics output will stop and session-only camera position references will be lost.`))return;const secret=byId('powerAdminSecret').value;if(!secret){errorNode.textContent='Enter the dedicated RealLines administrator secret.';return;}buttons.forEach(button=>button.disabled=true);feedback.textContent='Processing';feedback.className='status-warn';errorNode.textContent='';try{const authorization=await api('/api/system-power/authorize',{method:'POST',body:JSON.stringify({action,secret})});byId('powerAdminSecret').value='';await api('/api/system-power/execute',{method:'POST',body:JSON.stringify({action,token:authorization.token})});feedback.textContent='Accepted — completion not yet confirmed';feedback.className='status-ok';byId('powerSecurityStatus').textContent='System action accepted. Waiting for helper result or disconnect…';setTimeout(refreshPowerStatus,1000);}catch(error){byId('powerAdminSecret').value='';feedback.textContent='Failed';feedback.className='status-bad';errorNode.textContent=String(error);await refreshPowerStatus();}}
 document.querySelectorAll('[data-power-action]').forEach(button=>button.onclick=()=>requestPowerAction(button.dataset.powerAction));
-byId('allowProvisionalGfx').onchange=async event=>{const enabled=event.target.checked,result=await safe(()=>api('/api/engineering',{method:'PATCH',body:JSON.stringify({values:{allow_provisional_gfx:enabled}})}));if(!result)event.target.checked=state.engineering.allow_provisional_gfx;};
+byId('developmentOverridesEnabled').onchange=saveDevelopmentOverrides;
+byId('saveDevelopmentOverrides').onclick=saveDevelopmentOverrides;
+byId('returnToNormal').onclick=returnToNormal;
 byId('graphicsSmoothing').onchange=async event=>{
   const mode=event.target.value;
   byId('graphicsSmoothingStatus').textContent='Applying…';
@@ -509,15 +532,14 @@ function renderState(incoming,event){
     }
     for(const [id,value] of [['fov',state.profiles.active.camera.fov],['height',state.profiles.active.camera.height]])if(value!==null&&byId(id)!==document.activeElement){byId(id).value=value;showSlider(id,value);}
     byId('fov').disabled=false;byId('height').disabled=false;
-    const gfxToggle=byId('allowProvisionalGfx');
-    gfxToggle.disabled=false;
-    if(gfxToggle!==document.activeElement)gfxToggle.checked=state.engineering.allow_provisional_gfx===true;
+    renderDevelopmentOverrides();
     byId('graphicsSmoothing').disabled=false;
     if(byId('graphicsSmoothing')!==document.activeElement)byId('graphicsSmoothing').value=state.engineering.graphics_smoothing||'off';
     byId('graphicsSmoothingStatus').textContent=(state.engineering.graphics_smoothing||'off')==='off'?'Off (unfiltered)':`Experimental ${state.engineering.graphics_smoothing} smoothing`;
     const gfxStatus=byId('gfxProjectionStatus');
-    gfxStatus.textContent=state.camera.world_valid?'Graphics output ready':state.tracking.valid&&state.engineering.allow_provisional_gfx?'Testing output enabled — venue calibration incomplete':state.tracking.valid?'Finish camera/world calibration to enable accurate graphics output':'Graphics output waiting for camera tracking';
-    gfxStatus.className=state.camera.world_valid?'status-ok':state.tracking.valid&&state.engineering.allow_provisional_gfx?'status-warn':'status-bad';
+    const development=state.engineering.development_overrides||{},fixedFallback=development.enabled&&development.use_fixed_pose&&!state.render_camera.valid,provisional=effectiveProvisionalGraphics(state);
+    gfxStatus.textContent=fixedFallback?'DEVELOPMENT FIXED POSE — tracking remains invalid':state.camera.world_valid?'Graphics output ready':state.tracking.valid&&provisional?'Development provisional output enabled':state.tracking.valid?'Finish camera/world calibration to enable accurate graphics output':'Graphics output waiting for camera tracking';
+    gfxStatus.className=state.camera.world_valid&&!development.manual_fov_enabled?'status-ok':fixedFallback||state.tracking.valid&&provisional?'status-warn':'status-bad';
     for(const id of ['previewSource','previewUrl','savePreviewMedia'])byId(id).disabled=false;
     if(byId('previewSource')!==document.activeElement)byId('previewSource').value=state.engineering.preview_source||'none';
     if(byId('previewUrl')!==document.activeElement)byId('previewUrl').value=state.engineering.preview_url||'';

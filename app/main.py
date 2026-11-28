@@ -152,6 +152,10 @@ class EngineeringUpdate(BaseModel):
     values: dict
 
 
+class DevelopmentOverridesUpdate(BaseModel):
+    values: dict
+
+
 class PicoProcessingUpdate(BaseModel):
     values: dict
 
@@ -658,6 +662,19 @@ async def update_engineering_settings(body: EngineeringUpdate):
         return await store.update_engineering_settings(body.values)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.patch("/api/development-overrides")
+async def update_development_overrides(body: DevelopmentOverridesUpdate):
+    try:
+        return await store.update_development_overrides(body.values)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/development-overrides/reset")
+async def reset_development_overrides():
+    return await store.update_development_overrides({}, reset=True)
 
 
 @app.patch("/api/imu")
