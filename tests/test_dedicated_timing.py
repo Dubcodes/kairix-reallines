@@ -25,6 +25,16 @@ class FakeStore:
     def _refresh_pose_reference_and_sample(self): self.sample_count+=1
 
 
+class Native:
+    def __init__(self, *args, **kwargs): self._map=object()
+    def open(self): pass
+    def close(self): self._map=None
+    def read(self):
+        return {'producer_id':777,'model_generation':1,'reference_generation':1,
+                'age_ms':2,'stale':False,'tracking_valid':True,
+                'integrity_trusted':True,'producer_restart':False}
+
+
 class AdoptTests(unittest.TestCase):
     def test_zoom_edit_not_overwritten_during_ack(self):
         store=FakeStore();store._dedicated_config_syncing=1
@@ -49,8 +59,11 @@ class PublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_one_publish_per_consumer_cycle(self):
         store=FakeStore()
         state={'producer_id':44,'generation':1,'tracking':store.tracking,
-               'camera':store.camera,'zoom_fov':store.zoom_fov_mapping}
+               'camera':store.camera,'zoom_fov':store.zoom_fov_mapping,
+               'native_producer_id':777,'native_model_generation':1,
+               'native_reference_generation':1}
         class Proxy:
+            _token='current-config'
             reads=0
             def latest(self):
                 self.reads+=1
@@ -60,7 +73,8 @@ class PublicationTests(unittest.IsolatedAsyncioTestCase):
             published.append(s.sample_count)
             if len(published)>=3:
                 raise asyncio.CancelledError
-        with patch('app.tracking_consumer.publish_pose_once',publish):
+        with patch('app.tracking_consumer.LatestPoseReader',Native), \
+             patch('app.tracking_consumer.publish_pose_once',publish):
             with self.assertRaises(asyncio.CancelledError):
                 await dedicated_pose_consumer_loop(store,proxy,rate_hz=1000)
         self.assertEqual(proxy.reads,3)

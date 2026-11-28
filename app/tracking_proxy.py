@@ -8,7 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from .pico_proxy import PicoProxy, rpc
-from .tracking_mmap import TrackingMmapError, TrackingReader
+from .tracking_mmap import TrackingMmapError, TrackingMmapContention, TrackingReader
 
 
 def configuration(store):
@@ -72,7 +72,16 @@ class DedicatedTrackingProxy(PicoProxy):
         self._generation = None
 
     def latest(self):
-        value = self.reader.read()
+        # A simultaneous mmap writer can legitimately change the active header
+        # between the two coherent-read checks. Retry only this typed contention;
+        # never retry away producer staleness or a configuration mismatch.
+        for attempt in range(3):
+            try:
+                value = self.reader.read()
+                break
+            except TrackingMmapContention:
+                if attempt == 2:
+                    raise
         if value['config_token'] != self._token:
             raise TrackingMmapError('dedicated tracking configuration mismatch')
         return value

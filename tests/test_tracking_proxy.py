@@ -1,8 +1,8 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from app.tracking_mmap import TrackingMmapError
+from app.tracking_mmap import TrackingMmapContention, TrackingMmapError
 from app.tracking_proxy import DedicatedTrackingProxy, configuration, token
 
 
@@ -51,6 +51,22 @@ class DedicatedProxyTests(unittest.TestCase):
         proxy.reader.read = lambda: {'config_token': 'old'}
         with self.assertRaisesRegex(TrackingMmapError, 'mismatch'):
             proxy.latest()
+
+    def test_only_torn_read_contention_gets_bounded_retry(self):
+        s = store()
+        proxy = DedicatedTrackingProxy('/fake.sock', '/fake-mmap', s)
+        proxy._token = 'current'
+        proxy.reader.read = Mock(side_effect=[
+            TrackingMmapContention('torn tracking snapshot'),
+            {'config_token': 'current'},
+        ])
+        self.assertEqual(proxy.latest()['config_token'], 'current')
+        self.assertEqual(proxy.reader.read.call_count, 2)
+
+        proxy.reader.read = Mock(side_effect=TrackingMmapError('tracking producer stale'))
+        with self.assertRaisesRegex(TrackingMmapError, 'stale'):
+            proxy.latest()
+        self.assertEqual(proxy.reader.read.call_count, 1)
 
 if __name__ == '__main__':
     unittest.main()

@@ -326,6 +326,7 @@ class TrackingStabilityRecorder:
             "render_pose": render_pose,
             "tracking_valid": bool(pose.get("tracking", {}).get("valid")),
             "tracking_integrity": pose.get("tracking", {}).get("integrity"),
+            "handoff": pose.get("tracking", {}).get("handoff"),
             "axes": {axis: {key: axes.get(axis, {}).get(key) for key in
                 ("raw_count", "filtered_count", "value", "reference_id", "valid", "age_seconds")}
                 for axis in AXES},

@@ -30,6 +30,11 @@ class TrackingMmapError(RuntimeError):
     pass
 
 
+class TrackingMmapContention(TrackingMmapError):
+    """A torn/in-progress writer commit that merits an immediate bounded retry."""
+    pass
+
+
 class TrackingWriter:
     def __init__(self, path: Path, clock=time.monotonic):
         self.path = Path(path)
@@ -103,11 +108,11 @@ class TrackingReader:
         offset = HEADER_BYTES + first[4] % SLOTS * SLOT_BYTES
         generation, length, crc = ENTRY.unpack_from(self.mm, offset)
         if generation != first[4] or not (0 < length <= SLOT_BYTES - ENTRY.size):
-            raise TrackingMmapError('torn tracking snapshot')
+            raise TrackingMmapContention('torn tracking snapshot')
         raw = self.mm[offset + ENTRY.size:offset + ENTRY.size + length]
         second = HEADER.unpack_from(self.mm, 0)
         if first != second or zlib.crc32(raw) & 0xffffffff != crc:
-            raise TrackingMmapError('tracking snapshot changed during read')
+            raise TrackingMmapContention('tracking snapshot changed during read')
         try:
             value = json.loads(raw)
         except (ValueError, UnicodeError) as exc:

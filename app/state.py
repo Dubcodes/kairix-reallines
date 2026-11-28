@@ -28,7 +28,7 @@ from .measured_targets import default_measured_targets, normalise_measured_targe
 
 DEFAULT_CAMERA = {"source": "simulator", "x": 0.0, "y": 0.0, "z": 1.7, "pan": 0.0, "tilt": -8.0, "roll": 0.0, "fov": 60.0, "height": 1.7, "valid": True, "world_valid": False, "raw_pan": 0, "raw_tilt": 0, "updated_mono": 0.0}
 DEFAULT_CALIBRATION = {"pan_direction": None, "tilt_direction": None, "marks": {}}
-DEFAULT_ENGINEERING = {"profile_name": "Development Simulator", "debug_enabled": True, "allow_provisional_gfx": False, "preview_source": "none", "preview_url": "", "input_sources": {"pan": "simulator", "tilt": "simulator", "zoom": "simulator", "focus": "disabled"}}
+DEFAULT_ENGINEERING = {"profile_name": "Development Simulator", "debug_enabled": True, "allow_provisional_gfx": False, "graphics_smoothing": "off", "preview_source": "none", "preview_url": "", "input_sources": {"pan": "simulator", "tilt": "simulator", "zoom": "simulator", "focus": "disabled"}}
 DEFAULT_SYNC = {"graphics_delay_ms": 0, "history_duration_seconds": 5.0}
 
 
@@ -1119,7 +1119,7 @@ class StateStore:
             axis: {key: deepcopy(runtime.get(key)) for key in ("source", "raw", "raw_count", "filtered_count", "value", "unit", "valid", "health", "status", "age_seconds", "update_hz", "referenced", "reference_count", "reference_angle", "reference_id", "relative_angle", "relative_count", "driver_alive", "availability", "integrity", "integrity_reason", "integrity_policy", "calibration_confidence", "diagnostics") if key in runtime}
             for axis, runtime in self.tracking["axes"].items()
         }
-        return {"pose_sequence": self.pose_sequence, "camera": deepcopy(self.camera), "live_camera": deepcopy(self.camera), "render_camera": render_camera, "tracking": {"valid": self.tracking["valid"], "available": self.tracking["available"], "integrity": self.tracking["integrity"], "calibration_confidence": self.tracking["calibration_confidence"], "warnings": deepcopy(self.tracking["warnings"]), "axes": compact_axes}, "zoom_fov": deepcopy(self.zoom_fov_mapping), "sync": sync, "server_mono": now}
+        return {"pose_sequence": self.pose_sequence, "camera": deepcopy(self.camera), "live_camera": deepcopy(self.camera), "render_camera": render_camera, "tracking": {"valid": self.tracking["valid"], "available": self.tracking["available"], "integrity": self.tracking["integrity"], "handoff": deepcopy(self.tracking.get("handoff", {})), "calibration_confidence": self.tracking["calibration_confidence"], "warnings": deepcopy(self.tracking["warnings"]), "axes": compact_axes}, "zoom_fov": deepcopy(self.zoom_fov_mapping), "sync": sync, "server_mono": now}
 
     async def broadcast(self, message: dict[str, Any]) -> None:
         dead: list[WebSocket] = []
@@ -1198,11 +1198,13 @@ class StateStore:
         await self.broadcast({"type": "pose", "data": pose})
 
     async def update_engineering_settings(self, values: dict[str, Any]) -> dict[str, Any]:
-        unknown = set(values) - {"allow_provisional_gfx", "preview_source", "preview_url"}
+        unknown = set(values) - {"allow_provisional_gfx", "graphics_smoothing", "preview_source", "preview_url"}
         if unknown:
             raise ValueError(f"Unknown Engineering setting: {sorted(unknown)[0]}")
         if "allow_provisional_gfx" in values and not isinstance(values["allow_provisional_gfx"], bool):
             raise ValueError("allow_provisional_gfx must be boolean")
+        if "graphics_smoothing" in values and values["graphics_smoothing"] not in {"off", "light", "medium", "strong"}:
+            raise ValueError("graphics_smoothing must be off, light, medium or strong")
         if "preview_source" in values and values["preview_source"] not in {"none", "mjpeg", "video"}:
             raise ValueError("preview_source must be none, mjpeg or video")
         if "preview_url" in values:

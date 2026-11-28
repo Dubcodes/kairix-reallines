@@ -461,6 +461,13 @@ async function refreshPowerStatus(){try{const status=await api('/api/system-powe
 async function requestPowerAction(action){const labels={restart_app:'restart the RealLines application',reboot:'reboot the Raspberry Pi',poweroff:'safely shut down the Raspberry Pi'},feedback=byId('powerActionFeedback'),errorNode=byId('powerActionError'),buttons=[...document.querySelectorAll('[data-power-action]')];if(location.protocol!=='https:'){errorNode.textContent='Direct HTTPS is required. No credential was sent.';return;}if(!confirm(`Confirm: ${labels[action]}?\n\nGraphics output will stop and session-only camera position references will be lost.`))return;const secret=byId('powerAdminSecret').value;if(!secret){errorNode.textContent='Enter the dedicated RealLines administrator secret.';return;}buttons.forEach(button=>button.disabled=true);feedback.textContent='Processing';feedback.className='status-warn';errorNode.textContent='';try{const authorization=await api('/api/system-power/authorize',{method:'POST',body:JSON.stringify({action,secret})});byId('powerAdminSecret').value='';await api('/api/system-power/execute',{method:'POST',body:JSON.stringify({action,token:authorization.token})});feedback.textContent='Accepted — completion not yet confirmed';feedback.className='status-ok';byId('powerSecurityStatus').textContent='System action accepted. Waiting for helper result or disconnect…';setTimeout(refreshPowerStatus,1000);}catch(error){byId('powerAdminSecret').value='';feedback.textContent='Failed';feedback.className='status-bad';errorNode.textContent=String(error);await refreshPowerStatus();}}
 document.querySelectorAll('[data-power-action]').forEach(button=>button.onclick=()=>requestPowerAction(button.dataset.powerAction));
 byId('allowProvisionalGfx').onchange=async event=>{const enabled=event.target.checked,result=await safe(()=>api('/api/engineering',{method:'PATCH',body:JSON.stringify({values:{allow_provisional_gfx:enabled}})}));if(!result)event.target.checked=state.engineering.allow_provisional_gfx;};
+byId('graphicsSmoothing').onchange=async event=>{
+  const mode=event.target.value;
+  byId('graphicsSmoothingStatus').textContent='Applying…';
+  const result=await safe(()=>api('/api/engineering',{method:'PATCH',body:JSON.stringify({values:{graphics_smoothing:mode}})}));
+  if(!result)event.target.value=state.engineering.graphics_smoothing||'off';
+  byId('graphicsSmoothingStatus').textContent=result?`Active: ${mode}`:'Save failed';
+};
 byId('savePreviewMedia').onclick=async()=>{byId('previewMediaError').textContent='';const result=await safe(()=>api('/api/engineering',{method:'PATCH',body:JSON.stringify({values:{preview_source:byId('previewSource').value,preview_url:byId('previewUrl').value}})}));if(!result)byId('previewMediaError').textContent='Preview settings were not saved.';};
 byId('saveImu').onclick=async()=>{byId('imuError').textContent='';const source=byId('imuSource').value,result=await safe(()=>api('/api/imu',{method:'PATCH',body:JSON.stringify({values:{source,enabled:source!=='disabled'}})}));if(!result)byId('imuError').textContent='IMU setting was not saved. Encoder-only operation is unaffected.';};
 async function setGroundOffset(value){const millimetres=Math.max(-500,Math.min(500,Math.round(Number(value)*10)/10));groundOffsetPending=millimetres;byId('groundOffset').value=millimetres;const result=await safe(()=>api('/api/world-calibration',{method:'PATCH',body:JSON.stringify({values:{ground_offset_mm:millimetres}})}));groundOffsetPending=null;return result;}
@@ -481,6 +488,9 @@ function renderState(incoming,event){
     const gfxToggle=byId('allowProvisionalGfx');
     gfxToggle.disabled=false;
     if(gfxToggle!==document.activeElement)gfxToggle.checked=state.engineering.allow_provisional_gfx===true;
+    byId('graphicsSmoothing').disabled=false;
+    if(byId('graphicsSmoothing')!==document.activeElement)byId('graphicsSmoothing').value=state.engineering.graphics_smoothing||'off';
+    byId('graphicsSmoothingStatus').textContent=(state.engineering.graphics_smoothing||'off')==='off'?'Off (unfiltered)':`Experimental ${state.engineering.graphics_smoothing} smoothing`;
     const gfxStatus=byId('gfxProjectionStatus');
     gfxStatus.textContent=state.camera.world_valid?'Graphics output ready':state.tracking.valid&&state.engineering.allow_provisional_gfx?'Testing output enabled — venue calibration incomplete':state.tracking.valid?'Finish camera/world calibration to enable accurate graphics output':'Graphics output waiting for camera tracking';
     gfxStatus.className=state.camera.world_valid?'status-ok':state.tracking.valid&&state.engineering.allow_provisional_gfx?'status-warn':'status-bad';

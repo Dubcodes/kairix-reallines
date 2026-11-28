@@ -210,6 +210,9 @@ class TrackingOwner(Owner):
                     if self._ticks % 4 == 1:
                         rich = {
                             'config_token': self._config_token,
+                            'native_producer_id': self.native_writer.producer_id,
+                            'native_model_generation': self.native_writer.model_generation,
+                            'native_reference_generation': self.native_writer.reference_generation,
                             'samples': deepcopy(samples),
                             'tracking': deepcopy(self.store.tracking),
                             'camera': deepcopy(self.store.camera),

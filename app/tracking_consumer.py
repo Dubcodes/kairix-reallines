@@ -6,10 +6,14 @@ Browser WebSocket publication still belongs to the existing web event loop.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
+from pathlib import Path
 from copy import deepcopy
 
 from .tracking_mmap import TrackingMmapError
+from .native_pose import LatestPoseReader, NativePoseError
+from .pose_handoff_guard import HandoffGuard
 from .runtime import publish_pose_once
 
 
@@ -54,26 +58,89 @@ async def dedicated_pose_consumer_loop(store, proxy, rate_hz=50):
     next_tick = time.monotonic()
     last_identity = None
     unavailable = False
-    while True:
-        try:
-            value = proxy.latest()
-        except (TrackingMmapError, OSError, ValueError, KeyError):
-            async with store.lock:
-                if not unavailable:
-                    mark_unavailable(store)
-                    store.pose_history.reset('dedicated tracking producer unavailable')
-                    store._pose_reference_key = None
-                    store._refresh_pose_reference_and_sample()
-                    unavailable = True
-                    last_identity = None
-        else:
-            async with store.lock:
-                last_identity = adopt(store, value, last_identity)
-                unavailable = False
-        # In dedicated mode adoption and publishing share the same 50-Hz
-        # deadline. Never run two free-running web timers for these stages.
-        await publish_pose_once(store)
-        next_tick += period
-        if next_tick < time.monotonic() - period:
-            next_tick = time.monotonic()
-        await asyncio.sleep(max(0, next_tick - time.monotonic()))
+    held = False
+    guard = HandoffGuard()
+    native_path = Path(os.getenv('KAIRIX_NATIVE_POSE_PATH', '/dev/shm/kairix-reallines-pose-v1'))
+    native_reader = LatestPoseReader(native_path, stale_seconds=.04)
+
+    def native_evidence():
+        # The native writer belongs to the owner, not the Uvicorn process.
+        # Three nonblocking attempts accommodate a concurrent 200-Hz commit.
+        for attempt in range(3):
+            try:
+                if native_reader._map is None:
+                    native_reader.open()
+                return native_reader.read()
+            except (NativePoseError, OSError, ValueError):
+                # Failed opens must not retain an orphan file descriptor.
+                if native_reader._map is None:
+                    native_reader.close()
+                if attempt == 2:
+                    return None
+        return None
+
+    try:
+        while True:
+            try:
+                value = proxy.latest()
+            except (TrackingMmapError, OSError, ValueError, KeyError) as exc:
+                now = time.monotonic()
+                evidence = native_evidence()
+                can_hold = (not unavailable and store.camera.get('valid') is True
+                            and guard.can_hold(now, proxy._token, evidence, exc))
+                # Preserve precise failure causes in debug logs and exported
+                # pose snapshots. The previous version threw away the reason.
+                reason = str(exc)[:160]
+                store.debug.tracking('dedicated_handoff_read_error', reason=reason,
+                                     native_confirmed=bool(can_hold),
+                                     native_age_ms=evidence.get('age_ms') if evidence else None)
+                async with store.lock:
+                    if can_hold:
+                        # Do not advance tracking/pose history or invent counts.
+                        # The last published VALID pose remains a bounded hold.
+                        store.tracking['handoff'] = {
+                            'status': 'HELD_NATIVE_CONFIRMED', 'reason': reason,
+                            'hold_ms': round((now - guard.last_good_at) * 1000, 3),
+                            'total_holds': guard.holds,
+                        }
+                        held = True
+                    else:
+                        guard.break_chain()
+                        if not unavailable:
+                            mark_unavailable(store)
+                            store.pose_history.reset('dedicated tracking producer unavailable')
+                            store._pose_reference_key = None
+                            store._refresh_pose_reference_and_sample()
+                            unavailable = True
+                            last_identity = None
+                            store.debug.tracking('dedicated_handoff_invalidated', reason=reason)
+                        store.tracking['handoff'] = {
+                            'status': 'INVALIDATED', 'reason': reason,
+                            'total_holds': guard.holds,
+                        }
+                        held = False
+            else:
+                evidence = native_evidence()
+                now = time.monotonic()
+                async with store.lock:
+                    if unavailable or held:
+                        store.debug.tracking('dedicated_handoff_recovered',
+                                             from_invalid=unavailable,
+                                             from_hold=held,
+                                             generation=value.get('generation'))
+                    last_identity = adopt(store, value, last_identity)
+                    unavailable = False
+                    held = False
+                    guard.confirm(now, proxy._token, value, evidence)
+                    store.tracking['handoff'] = {
+                        'status': 'OK', 'age_ms': round(value.get('age_ms', 0.0), 3),
+                        'total_holds': guard.holds,
+                    }
+            # The publisher remains 50 Hz, independently of the 200-Hz owner.
+            await publish_pose_once(store)
+            next_tick += period
+            if next_tick < time.monotonic() - period:
+                next_tick = time.monotonic()
+            await asyncio.sleep(max(0, next_tick - time.monotonic()))
+    finally:
+        native_reader.close()
