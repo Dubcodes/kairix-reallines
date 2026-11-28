@@ -55,6 +55,9 @@ class TrackingOwner(Owner):
         self._rich_pending = None
         self._rich_worker = None
         self._rich_drops = 0
+        # Path identity is a low-frequency lifecycle check, never 200-Hz work.
+        self._rich_path_check_interval = 1.0
+        self._next_rich_path_check = 0.0
 
     def start(self):
         self.tracking_writer.open()
@@ -108,6 +111,13 @@ class TrackingOwner(Owner):
         return {'p95_ms': round(data[math.ceil(len(data) * .95) - 1], 3),
                 'p99_ms': round(data[math.ceil(len(data) * .99) - 1], 3),
                 'max_ms': round(data[-1], 3)}
+
+    def _verify_rich_path_if_due(self, now=None):
+        now = time.monotonic() if now is None else now
+        if now < self._next_rich_path_check:
+            return
+        self.tracking_writer.verify_path_integrity()
+        self._next_rich_path_check = now + self._rich_path_check_interval
 
     def execute(self, request):
         action = request.get('action')
@@ -167,6 +177,7 @@ class TrackingOwner(Owner):
                 snapshot = self._rich_pending
                 self._rich_pending = None
             try:
+                self._verify_rich_path_if_due()
                 if time.monotonic() - last_status >= .1:
                     self._cached_status = self.manager.pico_status()
                     last_status = time.monotonic()

@@ -70,6 +70,25 @@ class TrackingWriter:
         struct.pack_into('<Q', self.mm, HEADER.size - 8, generation)
         return generation
 
+    def verify_path_integrity(self):
+        """Reject a missing/replaced pathname without reopening or repairing it."""
+        if self.mm is None or self.handle is None:
+            raise TrackingMmapError('tracking writer not open')
+        try:
+            opened = os.fstat(self.handle.fileno())
+            linked = self.path.stat()
+        except FileNotFoundError as exc:
+            raise TrackingMmapError('tracking mmap pathname missing') from exc
+        except OSError as exc:
+            raise TrackingMmapError(f'tracking mmap pathname unavailable: {exc}') from exc
+        if (opened.st_dev, opened.st_ino) != (linked.st_dev, linked.st_ino):
+            raise TrackingMmapError('tracking mmap pathname replaced')
+        if opened.st_size != SIZE or linked.st_size != SIZE:
+            raise TrackingMmapError('tracking mmap backing file incompatible')
+        header = HEADER.unpack_from(self.mm, 0)
+        if header[:2] != (MAGIC, VERSION) or header[3] != self.producer_id:
+            raise TrackingMmapError('tracking mmap producer identity incompatible')
+
     def close(self):
         if self.mm is not None:
             self.mm.close()
