@@ -186,7 +186,8 @@ class FrontendContractCase(unittest.TestCase):
         preview_html = (STATIC / "preview.html").read_text(encoding="utf-8")
         gfx = (STATIC / "gfx.html").read_text(encoding="utf-8")
         self.assertIn('@app.get("/preview")', main)
-        self.assertIn("renderScene(canvas,state", preview)
+        self.assertIn("PresentationSmoother", preview)
+        self.assertIn("renderScene(canvas,smoother.apply(state)", preview)
         self.assertIn("allowProvisional:true", preview)
         renderer = (STATIC / "js" / "render.js").read_text(encoding="utf-8")
         self.assertIn("state.render_camera", renderer)
@@ -430,7 +431,12 @@ class FrontendContractCase(unittest.TestCase):
         self.assertIn("projectModelPoints", dot_ui)
         self.assertIn("modelPointsFromObservation", dot_ui)
         self.assertIn("drawGfxCalibrationOverlay", gfx)
-        self.assertLess(gfx.index("renderScene(c,state"), gfx.index("drawGfxCalibrationOverlay(c,state)"), "GFX calibration overlay must share the normal scene frame")
+        scene_call = "renderScene(c,presented"
+        overlay_call = "drawGfxCalibrationOverlay(c,presented)"
+        self.assertIn("const presented=smoother.apply(state)", gfx)
+        self.assertIn(scene_call, gfx)
+        self.assertIn(overlay_call, gfx)
+        self.assertLess(gfx.index(scene_call), gfx.index(overlay_call), "GFX calibration overlay must share the same smoothed presentation frame")
         self.assertIn("state.render_camera||state.camera", dot_lock)
         self.assertIn("overlay.reference_points", dot_lock)
         self.assertIn("drawGroundGrid", renderer)

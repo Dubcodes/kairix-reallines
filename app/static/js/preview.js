@@ -1,6 +1,6 @@
 import {connectState} from './common.js?v=world-media1';
 import {renderScene} from './render.js?v=world-media1';
-import {PresentationSmoother} from './presentation_smoothing.js?v=v16f3';
+import {PresentationSmoother} from './presentation_smoothing.js?v=world-media1';
 import {poseIdentity,recordRenderedFrame} from './browser_metrics.js?v=world-media1';
 import {updatePreviewMedia} from './preview_media.js?v=world-media1';
 const stage=document.getElementById('previewStage'),canvas=document.getElementById('compositeCanvas'),badge=document.getElementById('previewBadge');let state;const smoother=new PresentationSmoother();

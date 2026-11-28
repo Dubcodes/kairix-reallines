@@ -6,7 +6,8 @@ from app.stability import TrackingStabilityRecorder
 
 class PublicationHotPathTests(unittest.TestCase):
     def setUp(self):
-        self.recorder = TrackingStabilityRecorder()
+        self.now = [1.0]
+        self.recorder = TrackingStabilityRecorder(clock=lambda: self.now[0])
         self.pose = {
             "render_camera": {
                 "x": 0, "y": 0, "z": 2, "pan": 3, "tilt": -1,
@@ -36,6 +37,7 @@ class PublicationHotPathTests(unittest.TestCase):
         self.recorder.record_publication(1.0, self.pose, {}, self.context)
         self.context["reference_points"]["a"]["x"] = 2.0
         self.recorder.record_publication(1.02, self.pose, {}, self.context)
+        self.now[0] = 1.02
         status = self.recorder.status()
         self.assertTrue(status["active"])
         self.assertIn("calibration_overlay_state_changed", status["trigger_reason"])
