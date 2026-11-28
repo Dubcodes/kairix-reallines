@@ -35,6 +35,7 @@ from .power_health import PowerHealthService
 from .hang_watchdog import EventLoopWatchdog
 from .native_pose import LatestPoseWriter
 from .native_output import ACTIONS as NATIVE_ACTIONS, NativeOutputError, NativeOutputService
+from .network_status import NetworkStatusService
 from .vision_calibration import MAX_IMAGE_BYTES, VisionCalibrationError, VisionCalibrationService
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -80,6 +81,7 @@ hdmi_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name
 hdmi_status_inflight: asyncio.Task | None = None
 diagnostic_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="reallines-diagnostics")
 power_health = PowerHealthService()
+network_status = NetworkStatusService()
 power_status_inflight: asyncio.Task | None = None
 vision_calibration = VisionCalibrationService(DATA_DIR)
 # Short captures are rate-limited and kept in the existing bounded log.
@@ -466,6 +468,12 @@ async def system_info():
         "debug_session": debug.session_dir.name,
         "websocket_clients": len(store.clients),
     }
+
+
+@app.get("/api/network-status")
+async def get_network_status():
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(diagnostic_executor, network_status.status)
 
 
 def _secure_admin_request(request: Request) -> str:

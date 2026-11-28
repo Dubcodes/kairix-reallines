@@ -12,6 +12,7 @@ import {
   zoomFovDraftValue,
 } from './engineering_contract.js?v=world-media1';
 import {runOperationFeedback} from './operation_feedback.js?v=world-media1';
+import {buildDemoPreflight} from './demo_preflight.js?v=world-media1';
 
 window.__kairixEngineeringInitialized=true;
 const byId=id=>document.getElementById(id);
@@ -26,6 +27,7 @@ let remoteBrowserMetrics=[];
 let stabilityStatus=null;
 let runtimeProfile=null;
 let hdmiState=null,hdmiControlsDirty=false;
+let networkState=null;
 let nativeState=null;
 let runtimeRefreshPending=false,hdmiRefreshPending=false,nativeRefreshPending=false;
 
@@ -382,7 +384,7 @@ async function refreshStability(){try{stabilityStatus=await api('/api/tracking-s
 function renderRuntimeProfile(){if(!runtimeProfile)return;const rows=[];for(const [name,value] of Object.entries(runtimeProfile.timings_ms||{}))rows.push([name.replaceAll('_',' '),`${format(value.wall?.mean,3)} ms mean · ${format(value.wall?.p95,3)} p95 · ${format(value.wall?.p99,3)} p99 · ${format(value.wall?.max,3)} max · ${format(value.process_cpu?.mean,3)} ms CPU`]);for(const [name,value] of Object.entries(runtimeProfile.gauges||{}))rows.push([name.replaceAll('_',' '),`${format(value.mean,3)} mean · ${format(value.p95,3)} p95 · ${format(value.p99,3)} p99 · ${format(value.max,3)} max`]);for(const [name,value] of Object.entries(runtimeProfile.loops||{}))rows.push([`${name} loop`,`${format(value.actual_hz,2)} / ${format(value.target_hz,2)} Hz · ${value.missed_deadlines_since_start??0} missed deadlines`]);rows.push(['Process CPU since start',`${format(runtimeProfile.process_cpu_percent_since_start,1)}%`]);const gc=runtimeProfile.garbage_collection||{};rows.push(['Garbage collection',`${gc.collections_since_monitor_start??0} collections · ${gc.uncollectable_since_monitor_start??0} uncollectable`]);const pico=runtimeProfile.pico||{};rows.push(['Pico queue / processing latency',`${format(pico.queue_oldest_age_ms,3)} ms / ${format(pico.processing_latency_ms_p95,3)} ms p95`]);const power=runtimeProfile.power||{};rows.push(['Pi power flags',power.available?`${power.raw} · undervoltage now ${power.under_voltage_now?'YES':'no'} · since boot ${power.under_voltage_since_boot?'YES':'no'} · throttled now ${power.throttled_now?'YES':'no'} · since boot ${power.throttled_since_boot?'YES':'no'}`:(power.error||'Unavailable')]);byId('runtimeProfile').replaceChildren(...rows.flatMap(([label,value])=>{const a=document.createElement('div'),b=document.createElement('div');a.textContent=label;b.textContent=value;return[a,b];}));}
 async function refreshRuntimeProfile(){if(runtimeRefreshPending)return;runtimeRefreshPending=true;try{runtimeProfile=await api('/api/performance');renderRuntimeProfile();}catch(_error){runtimeProfile=null;}finally{runtimeRefreshPending=false;}}
 function renderHdmi(){if(!hdmiState)return;const connector=byId('hdmiConnector'),mode=byId('hdmiMode'),selected=hdmiState.connectors?.find(item=>item.name===(hdmiControlsDirty?connector.value:hdmiState.config.connector));if(!hdmiControlsDirty){connector.replaceChildren(...(hdmiState.connectors||[]).map(item=>new Option(`${item.name} — ${item.connected?'connected':'disconnected'}`,item.name,item.name===hdmiState.config.connector,item.name===hdmiState.config.connector)));const modes=selected?.modes||[];mode.replaceChildren(...modes.map(value=>new Option(value,value,value===hdmiState.config.mode,value===hdmiState.config.mode)));}connector.disabled=false;mode.disabled=false;byId('saveHdmi').disabled=false;byId('resetHdmi').disabled=false;document.querySelectorAll('[data-hdmi-action]').forEach(button=>button.disabled=!hdmiState.helper_available);const rows={'Installed':hdmiState.installed?'Yes':'No','Output state':(hdmiState.operational_state||'unknown').replaceAll('_',' '),'Enabled at boot':hdmiState.enabled?'Yes':'No','Process':hdmiState.active?`Running · ${hdmiState.state}`:`Stopped · ${hdmiState.state}`,'Launcher detail':hdmiState.runtime_status?.detail||'—','Action required':(hdmiState.issues||[]).join(' · ')||'None','Selected connector':hdmiState.config.connector,'Display connected':hdmiState.selected_connected?'Yes':'No','Requested mode':hdmiState.config.mode,'Mode DRM-verified':hdmiState.selected_mode_verified?'Yes':'No','Actual operating mode':hdmiState.actual_mode||'Not confirmed','Graphics browser connected':hdmiState.application_connected?'Yes':'No','Current rendered FPS':hdmiState.displayed_fps==null?'—':`${format(hdmiState.displayed_fps,2)} Hz`,'Frame interval p95':hdmiState.frame_interval_p95_ms==null?'—':`${format(hdmiState.frame_interval_p95_ms,2)} ms`,'Missed 50 Hz deadlines (5 s)':hdmiState.missed_frame_deadlines_5s??'—','Privileged helper':hdmiState.helper_available?'Available':'Not installed'};byId('hdmiStatus').replaceChildren(...Object.entries(rows).flatMap(([label,value])=>{const a=document.createElement('div'),b=document.createElement('div');a.textContent=label;b.textContent=value;return[a,b];}));const healthy=hdmiState.operational_state==='rendering';byId('hdmiFeedback').textContent=healthy?'Rendering':hdmiState.operational_state||'Ready';byId('hdmiFeedback').className=healthy?'status-ok':hdmiState.active?'status-warn':'';}
-async function refreshHdmi(){if(hdmiRefreshPending)return;hdmiRefreshPending=true;try{hdmiState=await api('/api/hdmi-output');byId('hdmiError').textContent='';renderHdmi();byId('refreshHdmi').disabled=false;}catch(error){byId('hdmiError').textContent=`HDMI status unavailable: ${error}`;}finally{hdmiRefreshPending=false;}}
+async function refreshHdmi(){if(hdmiRefreshPending)return;hdmiRefreshPending=true;try{hdmiState=await api('/api/hdmi-output');byId('hdmiError').textContent='';renderHdmi();renderDemoPreflight();byId('refreshHdmi').disabled=false;}catch(error){byId('hdmiError').textContent=`HDMI status unavailable: ${error}`;}finally{hdmiRefreshPending=false;}}
 async function hdmiOperation(path,options={method:'POST'}){const controls=[byId('refreshHdmi'),byId('saveHdmi'),byId('resetHdmi'),...document.querySelectorAll('[data-hdmi-action]')],outcome=await runOperationFeedback({controls,statusNode:byId('hdmiFeedback'),errorNode:byId('hdmiError'),operation:()=>api(path,options)});if(outcome.ok){hdmiState=outcome.result;hdmiControlsDirty=false;renderHdmi();byId('refreshHdmi').disabled=false;}return outcome;}
 function renderNative(){if(!nativeState)return;document.querySelectorAll('[data-native-action]').forEach(button=>button.disabled=!nativeState.helper_available);const timing=nativeState.diagnostics||{},rows={'Installed':nativeState.installed?'Yes':'No','Process':nativeState.active?`Running · ${nativeState.state}`:`Stopped · ${nativeState.state}`,'Enabled at boot':nativeState.enabled?'Yes':'No','Last result':nativeState.result||'—','Browser HDMI active':nativeState.browser_hdmi_active?'Yes':'No','Exclusive DRM ownership':nativeState.exclusive?'Yes':'NO — STOP BOTH','Measured display mode':timing.display_mode||'Not measured','Frames in report':timing.frames??'—','Frame interval p95':timing.frame_interval_ms?.p95==null?'—':`${format(timing.frame_interval_ms.p95,2)} ms`,'Frame interval p99':timing.frame_interval_ms?.p99==null?'—':`${format(timing.frame_interval_ms.p99,2)} ms`,'Pose age p95':timing.pose_age_after_present_call_ms?.p95==null?'—':`${format(timing.pose_age_after_present_call_ms.p95,2)} ms`,'Missed deadlines':timing.missed_deadlines??'—','Repeated pose frames':timing.repeated_pose_frames??'—','Timing limitation':timing.presentation_measurement_limit||'No native report yet'};byId('nativeStatus').replaceChildren(...Object.entries(rows).flatMap(([label,value])=>{const a=document.createElement('div'),b=document.createElement('div');a.textContent=label;b.textContent=value;return[a,b];}));byId('nativeFeedback').textContent=nativeState.active?'Running':'Stopped';byId('nativeFeedback').className=nativeState.active?'status-warn':'';}
 async function refreshNative(){if(nativeRefreshPending)return;nativeRefreshPending=true;try{nativeState=await api('/api/native-output');byId('nativeError').textContent='';renderNative();}catch(error){byId('nativeError').textContent=`Native output status unavailable: ${error}`;}finally{nativeRefreshPending=false;}}
@@ -415,6 +417,28 @@ function renderSetupStatus(){
   };
   for(const [id,stage] of Object.entries(stages)){const element=byId(id);element.textContent=stage.label;element.className=`status-${stage.status}`;}
 }
+
+function preflightClass(status){return status==='READY'?'status-ok':status==='NEEDS SETUP'?'status-bad':'status-warn';}
+function renderDemoPreflight(){
+  const root=byId('demoPreflight');if(!root)return;
+  const checks=buildDemoPreflight(state,networkState,hdmiState);
+  root.replaceChildren(...checks.map(check=>{const row=document.createElement('div'),label=document.createElement('span'),value=document.createElement('strong'),detail=document.createElement('small');label.textContent=check.name;value.textContent=check.status;value.className=preflightClass(check.status);detail.textContent=check.detail;row.append(label,value,detail);return row;}));
+}
+function renderNetworkStatus(){
+  const summary=byId('networkSummary'),root=byId('networkStatus');if(!summary||!root||!networkState)return;
+  const rows=[];
+  for(const item of networkState.interfaces||[])rows.push([`${item.name} · ${item.type}`,`${item.link} · ${item.connection||'no connection'} · ${(item.addresses||[]).join(', ')||'no IPv4 address'}`]);
+  rows.push(['Setup hotspot',networkState.hotspot?.active?`${networkState.hotspot.ssid} · ${networkState.hotspot.address} · active on ${networkState.hotspot.interface}`:'Not active']);
+  for(const url of networkState.engineering_urls||[])rows.push(['Engineering',url]);
+  if(networkState.conflicts?.length)rows.push(['SUBNET CONFLICT',networkState.conflicts.join(' · ')]);
+  if(!rows.length)rows.push(['Status',networkState.detail||'Network status unavailable']);
+  root.replaceChildren(...rows.flatMap(([label,value])=>{const a=document.createElement('div'),b=document.createElement('div');a.textContent=label;b.textContent=value;return[a,b];}));
+  const healthy=networkState.available&&networkState.hotspot?.active&&!networkState.conflicts?.length;
+  summary.textContent=healthy?'Field hotspot ready':networkState.conflicts?.length?'NETWORK CONFLICT — fix before venue connection':networkState.available?'Field hotspot needs setup':'Network status unavailable';
+  summary.className=healthy?'status-ok':networkState.conflicts?.length?'status-bad':'status-warn';
+  renderDemoPreflight();
+}
+async function refreshNetwork(){try{networkState=await api('/api/network-status');renderNetworkStatus();}catch(error){networkState={available:false,interfaces:[],hotspot:{active:false},conflicts:[],engineering_urls:[],detail:String(error)};renderNetworkStatus();}}
 
 const simulatorIds=['pan','tilt','fov','height'];
 function showSlider(id,value){byId(id+'Out').textContent=format(value,id==='height'?2:1)+(id==='height'?' m':id==='fov'?'°':' raw');}
@@ -503,7 +527,7 @@ function renderState(incoming,event){
     byId('trackingStatus').textContent=state.tracking.valid?(state.camera.world_valid?'Camera tracking ready':'Venue calibration required'):'Camera tracking needs setup';
     byId('trackingStatus').className=state.tracking.valid?(state.camera.world_valid?'status-ok':'status-warn'):'status-bad';
     if(event?.type!=='pose')renderProfiles();
-    renderAxes();renderSync();renderSetupStatus();renderPicoController(event?.type!=='pose');
+    renderAxes();renderSync();renderSetupStatus();renderDemoPreflight();renderPicoController(event?.type!=='pose');
     const world=state.world_calibrations.active,solution=world.solution;
     byId('live').innerHTML=`<div>Profile</div><div>${escapeHtml(state.profiles.active.name)}</div><div>World calibration</div><div>${escapeHtml(world.name)} · ${state.camera.world_valid?'VALID':'NOT VALID'}</div><div>RMS</div><div>${solution?`${format(solution.rms_angular_error,4)}°`:'—'}</div><div>Camera XYZ</div><div>${format(state.camera.x,2)}, ${format(state.camera.y,2)}, ${format(state.camera.z,2)} m</div><div>Pan</div><div>${format(state.camera.pan,3)}°</div><div>Tilt</div><div>${format(state.camera.tilt,3)}°</div><div>FOV</div><div>${format(state.camera.fov,2)}°</div><div>Clients</div><div>${state.clients}</div>`;
     byId('debugState').textContent=`Debug: ${state.engineering.debug_enabled?'enabled':'disabled'}`;
@@ -537,4 +561,5 @@ refreshRuntimeProfile();setInterval(refreshRuntimeProfile,2000);
 refreshHdmi();setInterval(refreshHdmi,2000);
 refreshNative();setInterval(refreshNative,2000);
 async function refreshSystem(){try{const system=await api('/api/system');byId('system').innerHTML=Object.entries(system).map(([key,value])=>`<div>${escapeHtml(key)}</div><div>${escapeHtml(value)}</div>`).join('');}catch(error){byId('system').textContent=`System information unavailable: ${error}`;logFrontend('engineering','system_fetch_error',{error:String(error)});}}refreshSystem();setInterval(refreshSystem,5000);
+refreshNetwork();setInterval(refreshNetwork,5000);
 refreshPowerStatus();setInterval(refreshPowerStatus,10000);

@@ -534,6 +534,19 @@ class FrontendContractCase(unittest.TestCase):
             "debug_queue", "websocket_clients",
         }, keys)
 
+    def test_field_network_status_is_read_only_and_preflight_is_visible(self):
+        main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        html = (STATIC / "engineering.html").read_text(encoding="utf-8")
+        engineering = (STATIC / "js" / "engineering.js").read_text(encoding="utf-8")
+        self.assertIn('@app.get("/api/network-status")', main)
+        self.assertNotIn('@app.post("/api/network-status")', main)
+        self.assertNotIn('@app.patch("/api/network-status")', main)
+        self.assertIn("run_in_executor(diagnostic_executor, network_status.status)", main)
+        for control_id in ("fieldReadiness", "networkSummary", "networkStatus", "demoPreflight"):
+            self.assertIn(f'id="{control_id}"', html)
+        self.assertIn("buildDemoPreflight", engineering)
+        self.assertIn("Network settings are read-only in Engineering", html)
+
     def test_synthetic_calibration_side_effect_is_explicit(self):
         html = (STATIC / "calibration.html").read_text(encoding="utf-8")
         self.assertIn("DEVELOPMENT TOOL", html)

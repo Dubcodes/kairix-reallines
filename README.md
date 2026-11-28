@@ -46,6 +46,9 @@ Then open:
 - http://PI-IP:8080/preview
 - http://PI-IP:8080/gfx
 
+For offline hotspot setup, rollback-safe venue Ethernet and the fastest field
+calibration procedure, see [Field Demo Runbook](docs/FIELD_DEMO_RUNBOOK.md).
+
 
 ## Recommended Pi development install
 

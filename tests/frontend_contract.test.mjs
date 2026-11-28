@@ -21,6 +21,7 @@ import {groundOffsetMetres, planeWorldCorners, pointInProjectedQuad, projectItem
 import {calculateMovementCalibration} from '../app/static/js/calibration_contract.js';
 import {withoutObservation,replaceObservation,nudgeDotPointPx,pinnedObservation,shouldApplyOverlayRevision,calibrationViewportPresentation} from '../app/static/js/dot_lock.js';
 import {mergeOrderedFullState,mergeOrderedPose} from '../app/static/js/pose_order.js';
+import {buildDemoPreflight} from '../app/static/js/demo_preflight.js';
 
 test('older full state cannot roll back a newer pose',()=>{
   const current={pose_sequence:12,camera:{pan:12},tracking:{axes:{pan:{raw:12}}},scene:{background:'old'}};
@@ -141,6 +142,25 @@ test('Engineering state contract accepts the required page payload', () => {
   const broken = {...state};
   delete broken.sync;
   assert.throws(() => validateEngineeringState(broken), /missing sync/);
+});
+
+test('field demo preflight distinguishes ready setup and demo-only states',()=>{
+  const state={
+    pico_controller:{connected:true,last_packet_ms:4,dedicated_tracking:true},
+    profiles:{active:{axes:{pan:{source:'pico_uart'},tilt:{source:'pico_uart'},zoom:{source:'pico_uart'}}}},
+    tracking:{handoff:{status:'OK',age_ms:2},axes:{pan:{driver_alive:true,referenced:true},tilt:{driver_alive:true,referenced:true},zoom:{driver_alive:true,referenced:true}}},
+    camera:{fov:54,world_valid:true},zoom_fov:{active:true,wide:{},tight:{}},
+    world_calibrations:{active:{status:'CALIBRATION VALID',solution:{rms_angular_error:.2}}},
+    engineering:{allow_provisional_gfx:false},
+  };
+  const network={available:true,engineering_urls:['http://10.77.0.1:8080/engineering'],conflicts:[]};
+  assert.ok(buildDemoPreflight(state,network,{operational_state:'rendering'}).every(item=>item.status==='READY'));
+  state.tracking.axes.zoom.referenced=false;
+  assert.equal(buildDemoPreflight(state,network,null).find(item=>item.name.includes('references')).status,'NEEDS SETUP');
+  state.profiles.active.axes.zoom.source='disabled';
+  assert.equal(buildDemoPreflight(state,network,null).find(item=>item.name.includes('references')).status,'UNVERIFIED / DEMO ONLY');
+  network.conflicts=['eth0 overlaps hotspot'];
+  assert.equal(buildDemoPreflight(state,network,null).find(item=>item.name.includes('Graphics')).status,'UNVERIFIED / DEMO ONLY');
 });
 
 test('Zoom FOV drafts survive live updates until successful capture', () => {
