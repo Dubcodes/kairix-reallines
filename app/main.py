@@ -99,6 +99,29 @@ store.native_pose_writer = native_pose_writer
 store.external_pose_mode = bool(dedicated_mmap)
 
 
+def record_camera_model_action(action: str, *, axis: str | None = None,
+                               succeeded: bool, previous=None, new=None,
+                               error: str | None = None) -> None:
+    """Correlate low-rate operator actions with rolling tracking evidence."""
+    runtime = (store.tracking.get("axes") or {}).get(axis, {}) if axis else {}
+    fields = {
+        "encoder_count": runtime.get("raw_count"),
+        "relative_count": runtime.get("relative_count"),
+        "reference_id": runtime.get("reference_id"),
+        "config_token": getattr(source_manager, "_token", None),
+        "previous": previous, "new": new,
+        "error": str(error)[:200] if error else None,
+    }
+    try:
+        stability_recorder.record_operator_action(
+            action, axis=axis, succeeded=succeeded, **fields,
+        )
+        debug.tracking("operator_camera_model_action", action=action, axis=axis,
+                       succeeded=succeeded, **fields)
+    except Exception as exc:
+        debug.error("operator_action_log_failed", action=action, error=repr(exc))
+
+
 class CameraUpdate(BaseModel):
     pan: float | None = None
     tilt: float | None = None
@@ -832,52 +855,97 @@ async def update_measured_targets(body: MeasuredTargetsUpdate):
 async def set_encoder_reference(axis: str, body: EncoderReference):
     if axis not in {"pan", "tilt", "zoom", "focus"}:
         raise HTTPException(404, "Unknown tracking axis")
+    previous = dict((store.tracking.get("axes") or {}).get(axis, {}))
+    previous_zoom_active = bool(store.zoom_fov_mapping.get("active"))
     try:
-        source_manager.set_reference(axis, body.angle)
+        reference_id = source_manager.set_reference(axis, body.angle)
     except ValueError as exc:
+        record_camera_model_action("reference_set", axis=axis, succeeded=False,
+                                   previous={"reference_id": previous.get("reference_id")}, error=str(exc))
         raise HTTPException(400, str(exc)) from exc
     if not store.external_pose_mode:
         async with store.lock:
             store.sample_tick(source_manager.snapshots())
     await store.broadcast_state()
-    return store.tracking["axes"][axis]
+    current = store.tracking["axes"][axis]
+    record_camera_model_action("reference_set", axis=axis, succeeded=True,
+                               previous={"reference_id": previous.get("reference_id")},
+                               new={"reference_id": reference_id, "angle": body.angle})
+    if axis == "zoom" and previous_zoom_active:
+        record_camera_model_action("zoom_mapping_invalidated", axis="zoom", succeeded=True,
+                                   previous={"active": True}, new={"active": False})
+    return current
 
 
 @app.delete("/api/tracking/{axis}/reference")
 async def clear_encoder_reference(axis: str):
+    previous = dict((store.tracking.get("axes") or {}).get(axis, {}))
+    previous_zoom_active = bool(store.zoom_fov_mapping.get("active"))
     try:
         source_manager.clear_reference(axis)
     except ValueError as exc:
+        record_camera_model_action("reference_cleared", axis=axis, succeeded=False,
+                                   previous={"reference_id": previous.get("reference_id")}, error=str(exc))
         raise HTTPException(400, str(exc)) from exc
     if not store.external_pose_mode:
         async with store.lock:
             store.sample_tick(source_manager.snapshots())
     await store.broadcast_state()
+    record_camera_model_action("reference_cleared", axis=axis, succeeded=True,
+                               previous={"reference_id": previous.get("reference_id")},
+                               new={"reference_id": None})
+    if axis == "zoom" and previous_zoom_active:
+        record_camera_model_action("zoom_mapping_invalidated", axis="zoom", succeeded=True,
+                                   previous={"active": True}, new={"active": False})
     return {"ok": True}
 
 
 @app.patch("/api/tracking/zoom/lens-fov/{point}")
 async def save_zoom_lens_fov(point: str, body: ZoomFovCapture):
+    previous = store.zoom_fov_mapping.get(f"saved_{point}_fov")
     try:
-        return await store.save_zoom_lens_fov(point, body.fov)
+        result = await store.save_zoom_lens_fov(point, body.fov)
     except ValueError as exc:
+        record_camera_model_action("zoom_saved_fov_changed", axis="zoom", succeeded=False,
+                                   previous={"point": point, "fov": previous},
+                                   new={"point": point, "fov": body.fov}, error=str(exc))
         raise HTTPException(400, str(exc)) from exc
+    record_camera_model_action("zoom_saved_fov_changed", axis="zoom", succeeded=True,
+                               previous={"point": point, "fov": previous},
+                               new={"point": point, "fov": body.fov, "active": result.get("active")})
+    return result
 
 
 @app.post("/api/tracking/zoom/fov-points/{point}")
 async def capture_zoom_fov_point(point: str, body: ZoomFovCapture):
+    previous = store.zoom_fov_mapping.get(point)
+    previous_active = bool(store.zoom_fov_mapping.get("active"))
     try:
-        return await store.capture_zoom_fov_point(point, body.fov)
+        result = await store.capture_zoom_fov_point(point, body.fov)
     except ValueError as exc:
+        record_camera_model_action(f"zoom_{point}_endpoint_captured", axis="zoom", succeeded=False,
+                                   previous=previous, new={"fov": body.fov}, error=str(exc))
         raise HTTPException(400, str(exc)) from exc
+    record_camera_model_action(f"zoom_{point}_endpoint_captured", axis="zoom", succeeded=True,
+                               previous=previous, new=result.get(point))
+    if not previous_active and bool(store.zoom_fov_mapping.get("active")):
+        record_camera_model_action("zoom_mapping_activated", axis="zoom", succeeded=True,
+                                   previous={"active": False}, new={"active": True, "fov": result.get("live_fov")})
+    return result
 
 
 @app.patch("/api/tracking/zoom/fov-points/{point}")
 async def update_zoom_fov_point(point: str, body: ZoomFovCapture):
+    previous = store.zoom_fov_mapping.get(point)
     try:
-        return await store.update_zoom_fov_point(point, body.fov)
+        result = await store.update_zoom_fov_point(point, body.fov)
     except ValueError as exc:
+        record_camera_model_action("zoom_endpoint_fov_changed", axis="zoom", succeeded=False,
+                                   previous=previous, new={"point": point, "fov": body.fov}, error=str(exc))
         raise HTTPException(400, str(exc)) from exc
+    record_camera_model_action("zoom_endpoint_fov_changed", axis="zoom", succeeded=True,
+                               previous=previous, new=result.get(point))
+    return result
 
 
 @app.patch("/api/calibration-overlay")
@@ -906,10 +974,18 @@ async def solve_dot_calibration():
 
 @app.post("/api/world-calibration/dot-calibration/apply")
 async def apply_dot_calibration():
+    previous = {"active_id": store.world_calibration_index.get("active_id"),
+                "valid": store.world_calibration.get("valid"),
+                "status": store.world_calibration.get("status")}
     try:
-        return await store.apply_dot_calibration_solution()
+        result = await store.apply_dot_calibration_solution()
     except (DotCalibrationError, TrackingConfigError, TypeError, ValueError) as exc:
+        record_camera_model_action("world_calibration_applied", succeeded=False,
+                                   previous=previous, error=str(exc))
         raise HTTPException(400, str(exc)) from exc
+    record_camera_model_action("world_calibration_applied", succeeded=True,
+                               previous=previous, new=result)
+    return result
 
 
 @app.post("/api/world-calibration/dot-calibration/preview-world")
@@ -1033,10 +1109,18 @@ async def capture_vision_motion():
 
 @app.post("/api/world-calibration/dot-calibration/restore-world")
 async def restore_previous_dot_world():
+    previous = {"active_id": store.world_calibration_index.get("active_id"),
+                "valid": store.world_calibration.get("valid"),
+                "status": store.world_calibration.get("status")}
     try:
-        return await store.restore_previous_dot_world()
+        result = await store.restore_previous_dot_world()
     except (DotCalibrationError, TypeError, ValueError) as exc:
+        record_camera_model_action("world_calibration_reverted", succeeded=False,
+                                   previous=previous, error=str(exc))
         raise HTTPException(400, str(exc)) from exc
+    record_camera_model_action("world_calibration_reverted", succeeded=True,
+                               previous=previous, new=result)
+    return result
 
 
 @app.get("/api/world-calibration")

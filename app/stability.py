@@ -13,6 +13,8 @@ from typing import Any
 
 AXES = ("pan", "tilt", "zoom")
 MODES = {"live", "fixed_pose", "fixed_fov"}
+EXPORT_YIELD_EVERY = 64
+EXPORT_YIELD_SECONDS = 0.001
 
 
 class TrackingStabilityRecorder:
@@ -139,6 +141,21 @@ class TrackingStabilityRecorder:
         cutoff = event["mono"] - self._recent_seconds
         while self._recent and self._recent[0]["mono"] < cutoff:
             self._recent.popleft()
+
+    def record_operator_action(self, action: str, *, axis: str | None = None,
+                               succeeded: bool, **details: Any) -> dict[str, Any]:
+        """Retain a low-rate camera-model action beside pose evidence."""
+        now = self.clock()
+        event = {
+            "stage": "operator_action", "mono": now, "utc_s": time.time(),
+            "action": str(action)[:80], "axis": axis,
+            "succeeded": succeeded is True, **deepcopy(details),
+        }
+        with self._lock:
+            self._append_recent_locked(event)
+            if self._active:
+                self._append_locked(event)
+        return event
 
     def _trigger_locked(self, now: float, reason: str) -> None:
         if self._active:
@@ -499,7 +516,15 @@ class TrackingStabilityRecorder:
 
     def export_jsonl(self, scope: str = "capture") -> str:
         events = self._export_events(scope)
-        return "".join(json.dumps(event, separators=(",", ":"), allow_nan=False) + "\n" for event in events)
+        rows = []
+        for index, event in enumerate(events, 1):
+            rows.append(json.dumps(event, separators=(",", ":"), allow_nan=False) + "\n")
+            if index % EXPORT_YIELD_EVERY == 0:
+                # Encoding runs in a worker thread, but CPython JSON and large
+                # allocations still contend for the GIL. A bounded 1-ms yield
+                # keeps the 50-Hz event loop runnable while preserving every row.
+                time.sleep(EXPORT_YIELD_SECONDS)
+        return "".join(rows)
 
     def export_csv(self, scope: str = "capture") -> str:
         events = self._export_events(scope)
@@ -508,7 +533,7 @@ class TrackingStabilityRecorder:
         writer.writerow(("stage", "mono", "pico_session", "packet_sequence", "pico_timestamp_us",
                          "pan_count", "tilt_count", "zoom_count", "pan_delta", "tilt_delta",
                          "zoom_delta", "publication_sequence", "payload_json"))
-        for event in events:
+        for index, event in enumerate(events, 1):
             counts, deltas = event.get("counts", {}), event.get("deltas", {})
             writer.writerow((event.get("stage"), event.get("mono"), event.get("pico_session"),
                              event.get("packet_sequence"), event.get("pico_timestamp_us"),
@@ -516,4 +541,6 @@ class TrackingStabilityRecorder:
                              deltas.get("pan"), deltas.get("tilt"), deltas.get("zoom"),
                              event.get("publication_sequence"),
                              json.dumps(event, separators=(",", ":"), allow_nan=False)))
+            if index % EXPORT_YIELD_EVERY == 0:
+                time.sleep(EXPORT_YIELD_SECONDS)
         return output.getvalue()

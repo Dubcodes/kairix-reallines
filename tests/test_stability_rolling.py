@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import unittest
+from unittest.mock import patch
 from app.stability import TrackingStabilityRecorder
 
 class FakeClock:
@@ -74,5 +75,34 @@ class RollingCaptureTests(unittest.TestCase):
 
     def test_invalid_scope_rejected(self):
         with self.assertRaises(ValueError): self.recorder.export_jsonl('malformed')
+
+    def test_large_exports_yield_cooperatively_without_dropping_rows(self):
+        for index in range(130):
+            self.clock.value += .02
+            self.publish(float(index))
+        with patch('app.stability.time.sleep') as pause:
+            rows = [json.loads(row) for row in self.recorder.export_jsonl('recent').splitlines()]
+        self.assertEqual(len([row for row in rows if row['stage'] == 'publication']), 130)
+        self.assertGreaterEqual(pause.call_count, 2)
+        pause.assert_called_with(.001)
+
+        with patch('app.stability.time.sleep') as pause:
+            rows = list(csv.DictReader(io.StringIO(self.recorder.export_csv('recent'))))
+        self.assertEqual(len([row for row in rows if row['stage'] == 'publication']), 130)
+        self.assertGreaterEqual(pause.call_count, 2)
+
+    def test_operator_actions_are_timestamped_and_exported(self):
+        event = self.recorder.record_operator_action(
+            'zoom_tight_endpoint_captured', axis='zoom', succeeded=True,
+            encoder_count=421, previous_fov=18.0, new_fov=14.0,
+            reference_id='zoom-ref', config_token='config-token',
+        )
+        self.assertEqual(event['mono'], self.clock.value)
+        self.assertIsInstance(event['utc_s'], float)
+        rows = [json.loads(row) for row in self.recorder.export_jsonl('recent').splitlines()]
+        action = next(row for row in rows if row.get('stage') == 'operator_action')
+        self.assertEqual(action['action'], 'zoom_tight_endpoint_captured')
+        self.assertEqual(action['encoder_count'], 421)
+        self.assertTrue(action['succeeded'])
 
 if __name__ == '__main__': unittest.main()
