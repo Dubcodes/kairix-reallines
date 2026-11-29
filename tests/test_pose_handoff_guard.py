@@ -33,12 +33,18 @@ class GuardTests(unittest.TestCase):
         g.confirm(1.0,'a',rich,native())
         self.assertFalse(g.can_hold(1.01,'a',native(),'rich read error'))
 
-    def test_uncalibrated_or_unvalidated_pose_cannot_seed_hold(self):
+    def test_unvalidated_rich_pose_cannot_seed_hold(self):
         g=HandoffGuard()
         g.confirm(2,'a',{'tracking':{'valid':False},'camera':{'valid':True}},native())
         self.assertFalse(g.can_hold(2.01,'a',native(),'read failed'))
+
+    def test_transient_native_read_during_rich_success_does_not_prevent_later_proof(self):
+        g=HandoffGuard()
         g.confirm(2,'a',{'tracking':{'valid':True},'camera':{'valid':True},'native_producer_id':3,'native_model_generation':4,'native_reference_generation':5},None)
-        self.assertFalse(g.can_hold(2.01,'a',native(),'read failed'))
+        self.assertTrue(g.can_hold(2.01,'a',native(),'tracking producer stale or clock invalid'))
+
+    def test_break_chain_prevents_hold(self):
+        g=HandoffGuard()
         g.confirm(2,'a',{'tracking':{'valid':True},'camera':{'valid':True},'native_producer_id':3,'native_model_generation':4,'native_reference_generation':5},native())
         g.break_chain()
         self.assertFalse(g.can_hold(2.01,'a',native(),'read failed'))

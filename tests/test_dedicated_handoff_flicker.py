@@ -92,4 +92,18 @@ class ConsumerFlickerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([valid for valid, _ in seen], [True, False, True])
         self.assertEqual(len(store.pose_history.resets), 1)
 
+    async def test_prior_native_read_failure_does_not_blank_when_failure_evidence_matches(self):
+        class FirstReadFails(Native):
+            calls = 0
+            def read(self):
+                type(self).calls += 1
+                if type(self).calls <= 3:
+                    raise OSError('concurrent native commit')
+                return super().read()
+        store, seen = await self.check_sequence([
+            good(1), TrackingMmapError('tracking producer stale or clock invalid'), good(2)], FirstReadFails)
+        self.assertEqual([valid for valid, _ in seen], [True, True, True])
+        self.assertEqual(seen[1][1], 'HELD_NATIVE_CONFIRMED')
+        self.assertEqual(store.pose_history.resets, [])
+
 if __name__ == '__main__': unittest.main()

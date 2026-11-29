@@ -93,7 +93,8 @@ async def dedicated_pose_consumer_loop(store, proxy, rate_hz=50):
                 reason = str(exc)[:160]
                 store.debug.tracking('dedicated_handoff_read_error', reason=reason,
                                      native_confirmed=bool(can_hold),
-                                     native_age_ms=evidence.get('age_ms') if evidence else None)
+                                     native_age_ms=evidence.get('age_ms') if evidence else None,
+                                     native_rejection=guard.last_rejection)
                 async with store.lock:
                     if can_hold:
                         # Do not advance tracking/pose history or invent counts.

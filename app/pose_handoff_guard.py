@@ -17,6 +17,7 @@ class HandoffGuard:
         self.native_identity = None
         self.holds = 0
         self.failures = 0
+        self.last_rejection = None
 
     @staticmethod
     def native_identity_of(pose):
@@ -39,33 +40,41 @@ class HandoffGuard:
         self.expected_config_token = None
         if not rich_state.get('tracking', {}).get('valid') or not rich_state.get('camera', {}).get('valid'):
             return
-        identity = self.native_identity_of(native_pose)
         # Native generations are captured in the same owner 200-Hz tick as
-        # the rich snapshot. This prevents seeding a hold with a new native
-        # reference while the old rich-state snapshot is still in flight.
+        # the rich snapshot. Store that identity now; independent native proof
+        # is required at failure time. Requiring a second native-ring read here
+        # made a harmless concurrent commit capable of leaving the guard
+        # unseeded and causing a false one-frame invalidation later.
         try:
             embedded_identity = (int(rich_state['native_producer_id']),
                                  int(rich_state['native_model_generation']),
                                  int(rich_state['native_reference_generation']))
         except (KeyError, TypeError, ValueError, OverflowError):
             return
-        if identity is None or identity != embedded_identity:
-            return
         self.last_good_at = now
         self.expected_config_token = config_token
-        self.native_identity = identity
+        self.native_identity = embedded_identity
+        self.last_rejection = None
 
     def can_hold(self, now, config_token, native_pose, error):
         # An acknowledged configuration transition must never be bridged.
         if 'configuration mismatch' in str(error).lower():
+            self.last_rejection = 'configuration mismatch'
             return False
-        if self.last_good_at is None or config_token != self.expected_config_token:
+        if self.last_good_at is None:
+            self.last_rejection = 'no validated rich identity'
+            return False
+        if config_token != self.expected_config_token:
+            self.last_rejection = 'configuration token changed'
             return False
         if not 0 <= now - self.last_good_at <= MAX_HOLD_SECONDS:
+            self.last_rejection = '75 ms hold window expired'
             return False
         if self.native_identity_of(native_pose) != self.native_identity:
+            self.last_rejection = 'native producer/model/reference evidence mismatch'
             return False
         self.holds += 1
+        self.last_rejection = None
         return True
 
     def break_chain(self):
