@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from app.tracking_mmap import TrackingMmapError, TrackingReader, TrackingWriter, HEADER, HEADER_BYTES, ENTRY, SLOT_BYTES, SLOTS
 from app.tracking_consumer import adopt, mark_unavailable
-from app.tracking_owner import TrackingOwner
+from app.tracking_owner import OwnerLifecycleError, TrackingOwner, serve_until_fatal
 
 
 class TrackingMmapTests(unittest.TestCase):
@@ -73,14 +73,16 @@ class TrackingMmapTests(unittest.TestCase):
     def test_owner_path_check_is_bounded_outside_tracking_tick(self):
         owner = TrackingOwner.__new__(TrackingOwner)
         owner.tracking_writer = Mock()
+        owner.native_writer = Mock()
         owner._rich_path_check_interval = 1.0
         owner._next_rich_path_check = 0.0
 
-        owner._verify_rich_path_if_due(10.0)
-        owner._verify_rich_path_if_due(10.5)
-        owner._verify_rich_path_if_due(11.0)
+        owner._verify_paths_if_due(10.0)
+        owner._verify_paths_if_due(10.5)
+        owner._verify_paths_if_due(11.0)
 
         self.assertEqual(owner.tracking_writer.verify_path_integrity.call_count, 2)
+        self.assertEqual(owner.native_writer.verify_path_integrity.call_count, 2)
 
     def test_owner_path_failure_stops_rich_publication_and_configuration(self):
         owner = TrackingOwner.__new__(TrackingOwner)
@@ -91,9 +93,12 @@ class TrackingMmapTests(unittest.TestCase):
         owner._cached_status = {'connected': True}
         owner._next_rich_path_check = 0.0
         owner._rich_path_check_interval = 1.0
+        owner._fatal_error = threading.Event()
+        owner._fatal_reason = None
         owner._last_error = None
         owner.configured = True
         owner.manager = Mock()
+        owner.native_writer = Mock()
         owner.tracking_writer = Mock()
         owner.tracking_writer.verify_path_integrity.side_effect = TrackingMmapError(
             'tracking mmap pathname missing'
@@ -103,7 +108,20 @@ class TrackingMmapTests(unittest.TestCase):
 
         self.assertFalse(owner.configured)
         self.assertIn('tracking mmap pathname missing', owner._last_error)
+        self.assertTrue(owner._fatal_error.is_set())
         owner.tracking_writer.write.assert_not_called()
+
+    def test_fatal_writer_failure_exits_ipc_service_for_systemd_restart(self):
+        owner = Mock()
+        owner._fatal_error = threading.Event()
+        owner._fatal_reason = 'tracking mmap pathname missing'
+        server = Mock()
+        server.handle_request.side_effect = owner._fatal_error.set
+
+        with self.assertRaisesRegex(OwnerLifecycleError, 'pathname missing'):
+            serve_until_fatal(server, owner)
+        self.assertEqual(server.timeout, 0.1)
+        server.handle_request.assert_called_once_with()
 
     def test_unavailable_does_not_keep_valid_camera(self):
         store = Mock()
@@ -170,6 +188,9 @@ class TrackingMmapPathLossTests(unittest.TestCase):
             self.assertEqual(replacement_reader.read()['source'], 'replacement')
             with self.assertRaisesRegex(TrackingMmapError, 'pathname replaced'):
                 self.writer.verify_path_integrity()
+            restarted = TrackingWriter(self.path, clock=lambda: self.now[0])
+            with self.assertRaisesRegex(TrackingMmapError, 'live writer'):
+                restarted.open()
         finally:
             replacement_reader.close()
             replacement.close()

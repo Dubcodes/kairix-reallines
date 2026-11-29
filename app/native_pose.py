@@ -10,6 +10,11 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+try:
+    import fcntl
+except ImportError:  # Windows test compatibility; production owner is Linux.
+    fcntl = None
+
 
 MAGIC = b"KRLPOSE1"
 PROTOCOL_VERSION = 1
@@ -61,11 +66,26 @@ class LatestPoseWriter:
         if self._map is not None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = self.path.open("r+b" if self.path.exists() else "w+b")
+        existed = self.path.exists()
+        self._file = self.path.open("r+b" if existed else "w+b")
+        if fcntl is not None:
+            try:
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                self._file.close(); self._file = None
+                raise NativePoseError("pose mmap already has a live writer") from exc
         os.chmod(self.path, 0o640)
-        if self.path.stat().st_size != FILE_SIZE:
+        if existed and self.path.stat().st_size != FILE_SIZE:
+            self._file.close(); self._file = None
+            raise NativePoseError("existing pose mmap has incompatible size")
+        if not existed:
             self._file.truncate(FILE_SIZE)
         self._map = mmap.mmap(self._file.fileno(), FILE_SIZE, access=mmap.ACCESS_WRITE)
+        if existed and HEADER.unpack_from(self._map, 0)[:5] != (
+            MAGIC, PROTOCOL_VERSION, HEADER_SIZE, SLOT.size, SLOT_COUNT
+        ):
+            self.close()
+            raise NativePoseError("existing pose mmap has incompatible protocol")
         self._map[:] = b"\0" * FILE_SIZE
         HEADER.pack_into(
             self._map,
@@ -175,6 +195,27 @@ class LatestPoseWriter:
             model_identity=model_identity,
             reference_identity=reference_identity,
         )
+
+    def verify_path_integrity(self) -> None:
+        """Reject a missing or replaced pathname without adopting or repairing it."""
+        if self._map is None or self._file is None:
+            raise NativePoseError("pose writer is not open")
+        try:
+            opened = os.fstat(self._file.fileno())
+            linked = self.path.stat()
+        except FileNotFoundError as exc:
+            raise NativePoseError("pose mmap pathname missing") from exc
+        except OSError as exc:
+            raise NativePoseError(f"pose mmap pathname unavailable: {exc}") from exc
+        if (opened.st_dev, opened.st_ino) != (linked.st_dev, linked.st_ino):
+            raise NativePoseError("pose mmap pathname replaced")
+        if opened.st_size != FILE_SIZE or linked.st_size != FILE_SIZE:
+            raise NativePoseError("pose mmap backing file incompatible")
+        header = HEADER.unpack_from(self._map, 0)
+        if header[:5] != (MAGIC, PROTOCOL_VERSION, HEADER_SIZE, SLOT.size, SLOT_COUNT):
+            raise NativePoseError("pose mmap protocol incompatible")
+        if int(header[5]) != self.producer_id:
+            raise NativePoseError("pose mmap producer identity incompatible")
 
     def close(self) -> None:
         if self._map is not None:

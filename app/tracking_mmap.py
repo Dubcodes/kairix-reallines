@@ -16,6 +16,11 @@ import time
 import zlib
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows test compatibility; production owner is Linux.
+    fcntl = None
+
 MAGIC = b'KRLTRK01'
 VERSION = 1
 SLOTS = 4
@@ -48,11 +53,24 @@ class TrackingWriter:
         if self.mm is not None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.handle = self.path.open('r+b' if self.path.exists() else 'w+b')
+        existed = self.path.exists()
+        self.handle = self.path.open('r+b' if existed else 'w+b')
+        if fcntl is not None:
+            try:
+                fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                self.handle.close(); self.handle = None
+                raise TrackingMmapError('tracking mmap already has a live writer') from exc
         os.chmod(self.path, 0o640)
-        if self.path.stat().st_size != SIZE:
+        if existed and self.path.stat().st_size != SIZE:
+            self.handle.close(); self.handle = None
+            raise TrackingMmapError('existing tracking mmap has incompatible size')
+        if not existed:
             self.handle.truncate(SIZE)
         self.mm = mmap.mmap(self.handle.fileno(), SIZE)
+        if existed and HEADER.unpack_from(self.mm, 0)[:2] != (MAGIC, VERSION):
+            self.close()
+            raise TrackingMmapError('existing tracking mmap has incompatible protocol')
         self.mm[:] = b'\0' * SIZE
         HEADER.pack_into(self.mm, 0, MAGIC, VERSION, 0, self.producer_id, 0)
 

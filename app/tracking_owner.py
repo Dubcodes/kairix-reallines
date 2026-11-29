@@ -26,6 +26,10 @@ DEFAULT_TRACKING = '/dev/shm/kairix-reallines-tracking-v1'
 DEFAULT_NATIVE = '/dev/shm/kairix-reallines-pose-v1'
 
 
+class OwnerLifecycleError(RuntimeError):
+    """Fatal owner integrity failure that systemd must recover by restart."""
+
+
 def config_token(config):
     return hashlib.sha256(json.dumps(config, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
@@ -58,6 +62,8 @@ class TrackingOwner(Owner):
         # Path identity is a low-frequency lifecycle check, never 200-Hz work.
         self._rich_path_check_interval = 1.0
         self._next_rich_path_check = 0.0
+        self._fatal_error = threading.Event()
+        self._fatal_reason = None
 
     def start(self):
         self.tracking_writer.open()
@@ -112,12 +118,24 @@ class TrackingOwner(Owner):
                 'p99_ms': round(data[math.ceil(len(data) * .99) - 1], 3),
                 'max_ms': round(data[-1], 3)}
 
-    def _verify_rich_path_if_due(self, now=None):
+    def _verify_paths_if_due(self, now=None):
         now = time.monotonic() if now is None else now
         if now < self._next_rich_path_check:
             return
         self.tracking_writer.verify_path_integrity()
+        self.native_writer.verify_path_integrity()
         self._next_rich_path_check = now + self._rich_path_check_interval
+
+    def _fail_lifecycle(self, context, exc):
+        reason = f'{context}: {type(exc).__name__}: {exc}'[:300]
+        with self._lock:
+            self._last_error = reason
+            self.configured = False
+            self._fatal_reason = reason
+        self._fatal_error.set()
+        self._stop.set()
+        with self._rich_cv:
+            self._rich_cv.notify_all()
 
     def execute(self, request):
         action = request.get('action')
@@ -177,7 +195,7 @@ class TrackingOwner(Owner):
                 snapshot = self._rich_pending
                 self._rich_pending = None
             try:
-                self._verify_rich_path_if_due()
+                self._verify_paths_if_due()
                 if time.monotonic() - last_status >= .1:
                     self._cached_status = self.manager.pico_status()
                     last_status = time.monotonic()
@@ -186,9 +204,7 @@ class TrackingOwner(Owner):
             except Exception as exc:
                 # A failed rich-state writer is not permitted to silently leave
                 # the owner claiming valid fresh tracking indefinitely.
-                with self._lock:
-                    self._last_error = 'rich-state publication: ' + repr(exc)[:240]
-                    self.configured = False
+                self._fail_lifecycle('rich-state publication', exc)
                 return
 
     def _loop(self):
@@ -240,8 +256,15 @@ class TrackingOwner(Owner):
                         self._processing_overruns += 1
                 except Exception as exc:
                     # Never publish a falsely fresh pose when mapping fails.
-                    self._last_error = repr(exc)[:300]
-                    self.configured = False
+                    self._fail_lifecycle('native pose publication', exc)
+
+
+def serve_until_fatal(server, owner):
+    """Serve IPC until a writer integrity fault requires a process restart."""
+    server.timeout = 0.1
+    while not owner._fatal_error.is_set():
+        server.handle_request()
+    raise OwnerLifecycleError(owner._fatal_reason or 'tracking owner lifecycle failure')
 
 
 def main(argv=None):
@@ -267,7 +290,7 @@ def main(argv=None):
                 server.owner = owner
                 try:
                     owner.start()
-                    server.serve_forever(poll_interval=.1)
+                    serve_until_fatal(server, owner)
                 finally:
                     owner.close()
     except KeyboardInterrupt:

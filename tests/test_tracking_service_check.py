@@ -1,11 +1,23 @@
 """Readiness gate tests; no Unix domain sockets or hardware required."""
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from app.tracking_service_check import probe
 
 
 class OwnerReadinessTests(unittest.TestCase):
+    def test_systemd_lifecycle_restarts_owner_and_bound_web_after_fatal_integrity_loss(self):
+        root = Path(__file__).resolve().parents[1]
+        owner = (root / 'deployment/systemd/kairix-reallines-tracking.service').read_text(encoding='utf-8')
+        web = (root / 'deployment/systemd/95-dedicated-tracking.conf').read_text(encoding='utf-8')
+        source = (root / 'app/tracking_owner.py').read_text(encoding='utf-8')
+        self.assertIn('Restart=on-failure', owner)
+        self.assertIn('Upholds=kairix-reallines-dev.service', owner)
+        self.assertIn('BindsTo=kairix-reallines-tracking.service', web)
+        self.assertIn('PartOf=kairix-reallines-tracking.service', web)
+        self.assertIn('serve_until_fatal(server, owner)', source)
+
     @patch('app.tracking_service_check.rpc')
     def test_listening_owner_is_ready_before_web_configuration(self, rpc):
         rpc.return_value = {'configured': False}

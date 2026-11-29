@@ -1,4 +1,4 @@
-# V1.6F4 rich shared-memory pathname integrity
+# Shared-memory pathname integrity and controlled recovery
 
 ## Reproduced failure mechanism
 
@@ -14,36 +14,37 @@ missing pathname and a replacement valid mmap with a different producer.
 
 ## Correction
 
-The rich-state publisher verifies its pathname at most once per second. The
+The rich-state publisher verifies both the rich-state and native-pose pathnames
+at most once per second. The
 check runs in the existing 50 Hz rich-publication thread, never in the 200 Hz
 tracking/acquisition loop. It compares the open descriptor's device/inode and
-size with the pathname and validates the mapped protocol and producer identity.
+size with each pathname and validates both mapped protocols and producer identities.
 
 A missing, replaced, size-incompatible or producer-incompatible mapping raises
-a clear `TrackingMmapError`. Existing owner error handling records the error in
-health, clears `configured`, stops rich publication and consequently stops new
-native tracking publication. Web consumption then follows the existing bounded
-handoff and fail-closed rules. The owner does not open, unlink or write to the
-replacement file, and no reference or encoder state is manufactured.
+a clear error. The owner clears `configured`, stops both publication threads,
+and raises a fatal lifecycle error on its main thread. It never opens, unlinks
+or writes to the replacement pathname.
 
-## Recovery boundary
+## Recovery
 
-V1.6F4 deliberately detects but does not automatically repair this lifecycle
-fault. The current owner process remains alive after its rich worker stops, so
-`Restart=on-failure` is not triggered automatically. Recovery remains a
-controlled restart of `kairix-reallines-tracking.service`; the existing web
-drop-in binds the web service lifecycle to the owner, after which both axes must
-be referenced again.
+The non-zero owner exit deliberately delegates recovery to the existing
+`kairix-reallines-tracking.service` lifecycle. `Restart=on-failure` creates a
+new owner and producer identity. `Upholds` plus the web service's
+`BindsTo`/`PartOf` drop-in restarts the web process so it reopens the new files
+and resends full configuration. Session-only encoder references are not stored
+in configuration and must be established again; graphics remain invalid until
+the required references return.
 
-A future automatic recovery should route the fatal rich-worker result to the
-owner's main thread, terminate the process non-zero, and let the existing
-systemd `Restart=on-failure` plus `BindsTo`/`PartOf` relationships restart the
-pair. That needs a dedicated service-lifecycle test. It must not unlink or
-adopt an unknown replacement mapping, so it is intentionally outside this
-narrow correction.
+If a pathname was replaced rather than simply removed, the failing owner does
+not adopt it. Writers also hold a nonblocking POSIX exclusive lock. A restarted
+owner refuses a replacement still owned by another cooperative producer, and
+refuses existing files with an incompatible size or protocol instead of
+truncating them. Operators must inspect the journal and unexpected inode in
+that case; this correction does not attempt to identify the external remover.
 
 ## Cost
 
-The healthy path adds two metadata syscalls and one fixed-size header inspection
-per second on the rich worker. There is no new work in the 5 ms acquisition
-tick and no extra JSON encoding, UART reader or filesystem polling loop.
+The healthy path adds four metadata syscalls and two fixed-size header
+inspections per second on the rich worker. There is no new work in the 5 ms
+acquisition tick and no extra JSON encoding, UART reader or filesystem polling
+loop.
