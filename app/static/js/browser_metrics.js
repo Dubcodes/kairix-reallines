@@ -13,7 +13,7 @@ export function poseIdentity(state){
   return Number.isFinite(timestamp)?`${timestamp}:${state?.render_camera?.interpolation_status||''}:${state?.render_camera?.valid===true?'valid':'invalid'}`:null;
 }
 
-export function createBrowserMetrics(){return{started:null,lastPose:null,lastFrame:null,lastPoseKey:null,lastIncomingPoseKey:null,poseCount:0,frameCount:0,heldPoses:0,missingPoses:0,stalePoses:0,invalidTrackingFrames:0,duplicatePoseMessages:0,poseIntervals:[],frameIntervals:[],renderDurations:[],poseTimes:[],frameTimes:[],timedPoseIntervals:[],timedFrameIntervals:[],timedRenderDurations:[],canvasWidth:0,canvasHeight:0,dpr:1,lastPublish:0,lastRemotePublish:0,lastServerMono:null,timedServerPoseGaps:[],transportMode:'connecting',outputQueueQueued:0,outputQueueCoalesced:0,outputQueueOverflows:0};}
+export function createBrowserMetrics(){return{started:null,lastPose:null,lastFrame:null,lastRenderDuration:0,lastPoseKey:null,lastIncomingPoseKey:null,poseCount:0,frameCount:0,heldPoses:0,missingPoses:0,stalePoses:0,invalidTrackingFrames:0,duplicatePoseMessages:0,poseIntervals:[],frameIntervals:[],renderDurations:[],rafWaits:[],poseTimes:[],frameTimes:[],timedPoseIntervals:[],timedFrameIntervals:[],timedRenderDurations:[],timedRafWaits:[],canvasWidth:0,canvasHeight:0,dpr:1,lastPublish:0,lastRemotePublish:0,lastServerMono:null,timedServerPoseGaps:[],transportMode:'connecting',outputQueueQueued:0,outputQueueCoalesced:0,outputQueueOverflows:0};}
 const tracker=page=>{if(!trackers.has(page))trackers.set(page,createBrowserMetrics());return trackers.get(page);};
 
 export function noteIncomingPose(metrics,now,poseKey=null,transport=null,serverMono=null){
@@ -36,8 +36,9 @@ export function noteIncomingPose(metrics,now,poseKey=null,transport=null,serverM
 
 export function noteRenderedFrame(metrics,{now,renderDurationMs,poseKey=null,poseValid=null,canvasWidth=0,canvasHeight=0,dpr=1}){
   if(metrics.started===null)metrics.started=now;
-  if(metrics.lastFrame!==null){const interval=now-metrics.lastFrame;limited(metrics.frameIntervals,interval);timed(metrics.timedFrameIntervals,now,interval);}
+  if(metrics.lastFrame!==null){const interval=now-metrics.lastFrame,wait=Math.max(0,interval-metrics.lastRenderDuration);limited(metrics.frameIntervals,interval);timed(metrics.timedFrameIntervals,now,interval);limited(metrics.rafWaits,wait);timed(metrics.timedRafWaits,now,wait);}
   const duration=Math.max(0,renderDurationMs);metrics.lastFrame=now;metrics.frameCount+=1;metrics.frameTimes.push(now);while(metrics.frameTimes.length&&now-metrics.frameTimes[0]>30000)metrics.frameTimes.shift();limited(metrics.renderDurations,duration);timed(metrics.timedRenderDurations,now,duration);
+  metrics.lastRenderDuration=duration;
   if(poseKey===null||poseKey===undefined)metrics.missingPoses+=1;
   else if(poseKey===metrics.lastPoseKey)metrics.heldPoses+=1;
   metrics.lastPoseKey=poseKey;
@@ -49,21 +50,23 @@ export function noteRenderedFrame(metrics,{now,renderDurationMs,poseKey=null,pos
 export function browserMetricsSummary(metrics,now=metrics.lastFrame??metrics.lastPose??0){
   const elapsed=Math.max(.001,(now-(metrics.started??now))/1000);
   const mean=values=>values.length?values.reduce((sum,value)=>sum+value,0)/values.length:null;
-  const frame5=windowValues(metrics.timedFrameIntervals,now,5000),frame30=windowValues(metrics.timedFrameIntervals,now,30000),pose5=windowValues(metrics.timedPoseIntervals,now,5000),render5=windowValues(metrics.timedRenderDurations,now,5000),serverPose5=windowValues(metrics.timedServerPoseGaps,now,5000),targetInterval=20;
+  const frame5=windowValues(metrics.timedFrameIntervals,now,5000),frame30=windowValues(metrics.timedFrameIntervals,now,30000),pose5=windowValues(metrics.timedPoseIntervals,now,5000),render5=windowValues(metrics.timedRenderDurations,now,5000),rafWait5=windowValues(metrics.timedRafWaits,now,5000),serverPose5=windowValues(metrics.timedServerPoseGaps,now,5000),targetInterval=20,countOver=(values,limit)=>values.filter(value=>value>limit).length;
   return{
     incoming_pose_hz:metrics.poseCount/elapsed,
     incoming_pose_hz_5s:rollingRate(metrics.poseTimes,now,5000),incoming_pose_hz_30s:rollingRate(metrics.poseTimes,now,30000),
     pose_interarrival_mean_ms:mean(metrics.poseIntervals),pose_interarrival_p95_ms:percentile(metrics.poseIntervals),
     animation_frame_hz:metrics.frameCount/elapsed,frame_interval_p95_ms:percentile(metrics.frameIntervals),
     animation_frame_hz_5s:rollingRate(metrics.frameTimes,now,5000),animation_frame_hz_30s:rollingRate(metrics.frameTimes,now,30000),
-    frame_interval_mean_ms_5s:mean(frame5),frame_interval_p50_ms_5s:percentile(frame5,.5),frame_interval_p95_ms_5s:percentile(frame5),frame_interval_p99_ms_5s:percentile(frame5,.99),
+    frame_interval_mean_ms_5s:mean(frame5),frame_interval_p50_ms_5s:percentile(frame5,.5),frame_interval_p95_ms_5s:percentile(frame5),frame_interval_p99_ms_5s:percentile(frame5,.99),frame_interval_max_ms_5s:frame5.length?Math.max(...frame5):null,
     missed_frame_deadlines_5s:frame5.reduce((sum,value)=>sum+Math.max(0,Math.floor(value/targetInterval)-1),0),missed_frame_deadlines_30s:frame30.reduce((sum,value)=>sum+Math.max(0,Math.floor(value/targetInterval)-1),0),
     pose_interarrival_p95_ms_5s:percentile(pose5),
     server_pose_gap_p95_ms_5s:percentile(serverPose5),server_pose_gap_p99_ms_5s:percentile(serverPose5,.99),
     server_pose_gap_max_ms_5s:serverPose5.length?Math.max(...serverPose5):null,
+    server_pose_gaps_over_40ms_5s:countOver(serverPose5,40),server_pose_gaps_over_60ms_5s:countOver(serverPose5,60),server_pose_gaps_over_100ms_5s:countOver(serverPose5,100),
     browser_pose_gap_max_ms_5s:pose5.length?Math.max(...pose5):null,
     render_mean_ms:mean(metrics.renderDurations),render_p95_ms:percentile(metrics.renderDurations),
-    render_mean_ms_5s:mean(render5),render_p95_ms_5s:percentile(render5),
+    render_mean_ms_5s:mean(render5),render_p95_ms_5s:percentile(render5),render_p99_ms_5s:percentile(render5,.99),render_max_ms_5s:render5.length?Math.max(...render5):null,
+    raf_callback_wait_p95_ms_5s:percentile(rafWait5),raf_callback_wait_max_ms_5s:rafWait5.length?Math.max(...rafWait5):null,
     held_poses:metrics.heldPoses,missing_poses:metrics.missingPoses,stale_poses:metrics.stalePoses,
     invalid_tracking_frames:metrics.invalidTrackingFrames,duplicate_pose_messages:metrics.duplicatePoseMessages,
     canvas_width:metrics.canvasWidth,canvas_height:metrics.canvasHeight,device_pixel_ratio:metrics.dpr,

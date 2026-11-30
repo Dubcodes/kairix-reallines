@@ -167,4 +167,17 @@ console.log('editor math tests passed');
   assert.equal(summary.animation_frame_hz_5s,50,'old inactivity does not dilute the current 5-second rate');
   assert.equal(summary.render_mean_ms_5s,1);
   assert.equal(summary.missed_frame_deadlines_5s,0);
+  assert.equal(summary.frame_interval_max_ms_5s,20);
+  assert.equal(summary.render_max_ms_5s,1);
+  assert.equal(summary.raf_callback_wait_max_ms_5s,19);
+}
+
+{
+  const metrics=createBrowserMetrics();
+  noteIncomingPose(metrics,0,'a',null,1);noteIncomingPose(metrics,20,'b',null,1.02);noteIncomingPose(metrics,70,'c',null,1.07);noteIncomingPose(metrics,140,'d',null,1.14);noteIncomingPose(metrics,250,'e',null,1.25);
+  const summary=browserMetricsSummary(metrics,250);
+  assert.equal(summary.server_pose_gaps_over_40ms_5s,3);
+  assert.equal(summary.server_pose_gaps_over_60ms_5s,2);
+  assert.equal(summary.server_pose_gaps_over_100ms_5s,1);
+  assert.ok(Math.abs(summary.server_pose_gap_max_ms_5s-110)<1e-9);
 }

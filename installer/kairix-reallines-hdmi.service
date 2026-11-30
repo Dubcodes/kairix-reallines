@@ -17,6 +17,7 @@ RuntimeDirectoryMode=0700
 Environment=XDG_RUNTIME_DIR=/run/kairix-hdmi
 Environment=KAIRIX_HDMI_CONFIG=/home/reallines/kairix-reallines/data/hdmi_output.json
 Environment=KAIRIX_GFX_URL=http://127.0.0.1:8080/gfx?metrics_name=HDMI
+Environment=KAIRIX_CHROMIUM_RENDER_PROFILE=baseline
 Environment=LIBSEAT_BACKEND=seatd
 Environment=SEATD_VTBOUND=0
 ExecStart=/usr/local/lib/kairix-reallines/kairix-hdmi-launcher

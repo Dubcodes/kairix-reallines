@@ -23,7 +23,7 @@ Connectors:
 
 
 class HdmiLauncherCase(unittest.TestCase):
-    def run_launcher(self, *, connected=True, modetest=MODETEST_50, process_exit=1, seat_accessible=True):
+    def run_launcher(self, *, connected=True, modetest=MODETEST_50, process_exit=1, seat_accessible=True, profile="baseline"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "hdmi_output.json"
@@ -36,16 +36,21 @@ class HdmiLauncherCase(unittest.TestCase):
             completed = SimpleNamespace(returncode=0, stdout=modetest, stderr="")
             process = SimpleNamespace(poll=lambda: process_exit, returncode=process_exit,
                                       terminate=lambda: None, wait=lambda: process_exit)
+            self.launched_args = None
+            def launch(args, **_kwargs):
+                self.launched_args = args
+                return process
             stderr = io.StringIO()
             with patch.dict(os.environ, {"KAIRIX_HDMI_CONFIG": str(config),
                                          "KAIRIX_HDMI_STATUS": str(root / "runtime.json"),
                                          "KAIRIX_HDMI_RECONNECT_WAIT_SECONDS": "0",
+                                         "KAIRIX_CHROMIUM_RENDER_PROFILE": profile,
                                          "SEATD_SOCK": str(seat_socket)}, clear=False), \
                  patch("shutil.which", return_value="/usr/bin/tool"), \
                  patch("pathlib.Path.glob", return_value=[connector]), \
                  patch("os.access", return_value=seat_accessible), \
                  patch("subprocess.run", return_value=completed), \
-                 patch("subprocess.Popen", return_value=process), \
+                 patch("subprocess.Popen", side_effect=launch), \
                  contextlib.redirect_stderr(stderr):
                 with self.assertRaises(SystemExit) as caught:
                     runpy.run_path(str(LAUNCHER), run_name="__main__")
@@ -71,6 +76,19 @@ class HdmiLauncherCase(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("seatd socket is not accessible", error)
 
+    def test_gpu_profile_is_explicit_and_reversible(self):
+        code, _error = self.run_launcher(profile="pi-gpu")
+        self.assertEqual(code, 1)
+        self.assertIn("--enable-gpu-rasterization", self.launched_args)
+        self.assertIn("--enable-zero-copy", self.launched_args)
+        self.run_launcher(profile="baseline")
+        self.assertNotIn("--enable-gpu-rasterization", self.launched_args)
+
+    def test_unknown_render_profile_is_rejected(self):
+        code, error = self.run_launcher(profile="fast-maybe")
+        self.assertEqual(code, 1)
+        self.assertIn("invalid Chromium render profile", error)
+
     def test_service_declares_automatic_failure_recovery(self):
         service = (ROOT / "installer" / "kairix-reallines-hdmi.service").read_text(encoding="utf-8")
         self.assertIn("Restart=on-failure", service)
@@ -79,6 +97,7 @@ class HdmiLauncherCase(unittest.TestCase):
         self.assertIn("Requires=seatd.service", service)
         self.assertIn("LIBSEAT_BACKEND=seatd", service)
         self.assertIn("SupplementaryGroups=kairix-seat render", service)
+        self.assertIn("KAIRIX_CHROMIUM_RENDER_PROFILE=baseline", service)
 
     def test_installer_creates_default_only_when_absent_and_leaves_service_off(self):
         installer = (ROOT / "installer" / "install-hdmi-output.sh").read_text(encoding="utf-8")

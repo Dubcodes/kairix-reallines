@@ -17,8 +17,12 @@ NUMERIC_FIELDS = {
     "duplicate_pose_messages", "canvas_width", "canvas_height", "device_pixel_ratio",
     "incoming_pose_hz_5s", "incoming_pose_hz_30s", "animation_frame_hz_5s", "animation_frame_hz_30s",
     "frame_interval_mean_ms_5s", "frame_interval_p50_ms_5s", "frame_interval_p95_ms_5s",
-    "frame_interval_p99_ms_5s", "missed_frame_deadlines_5s", "missed_frame_deadlines_30s",
-    "pose_interarrival_p95_ms_5s", "render_mean_ms_5s", "render_p95_ms_5s", "pose_age_ms",
+    "frame_interval_p99_ms_5s", "frame_interval_max_ms_5s", "missed_frame_deadlines_5s", "missed_frame_deadlines_30s",
+    "pose_interarrival_p95_ms_5s", "render_mean_ms_5s", "render_p95_ms_5s", "render_p99_ms_5s",
+    "render_max_ms_5s", "raf_callback_wait_p95_ms_5s", "raf_callback_wait_max_ms_5s", "pose_age_ms",
+    "server_pose_gap_p95_ms_5s", "server_pose_gap_p99_ms_5s", "server_pose_gap_max_ms_5s",
+    "browser_pose_gap_max_ms_5s", "server_pose_gaps_over_40ms_5s", "server_pose_gaps_over_60ms_5s",
+    "server_pose_gaps_over_100ms_5s",
     "output_queue_queued", "output_queue_coalesced", "output_queue_overflows",
 }
 TEXT_FIELDS = {"visibility_state", "transport_mode"}

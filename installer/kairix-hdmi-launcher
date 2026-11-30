@@ -6,10 +6,11 @@ from pathlib import Path
 CONFIG = Path(os.environ.get("KAIRIX_HDMI_CONFIG", "/var/lib/kairix-reallines/hdmi_output.json"))
 STATUS = Path(os.environ.get("KAIRIX_HDMI_STATUS", str(CONFIG.with_name("hdmi_runtime_status.json"))))
 URL = os.environ.get("KAIRIX_GFX_URL", "http://127.0.0.1:8080/gfx?metrics_name=HDMI")
+RENDER_PROFILE = os.environ.get("KAIRIX_CHROMIUM_RENDER_PROFILE", "baseline").strip().lower()
 phase = "prerequisites"
 
 def write_status(state: str, *, detail: str = "", actual_mode: str | None = None) -> None:
-    payload = {"state": state, "detail": detail, "updated_wall": time.time(), "pid": os.getpid()}
+    payload = {"state": state, "detail": detail, "updated_wall": time.time(), "pid": os.getpid(), "render_profile": RENDER_PROFILE}
     if actual_mode is not None: payload["actual_mode"] = actual_mode
     try:
         STATUS.parent.mkdir(parents=True, exist_ok=True)
@@ -25,6 +26,8 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 write_status("starting", detail="Checking HDMI prerequisites")
+if RENDER_PROFILE not in {"baseline", "pi-gpu"}:
+    fail(f"invalid Chromium render profile: {RENDER_PROFILE}")
 for executable in ("cage", "chromium", "modetest", "wlr-randr"):
     if not shutil.which(executable):
         fail(f"required executable is missing: {executable}")
@@ -61,6 +64,10 @@ if not seat_socket.exists(): fail(f"seatd socket is missing: {seat_socket}")
 if not os.access(seat_socket, os.R_OK | os.W_OK): fail(f"seatd socket is not accessible to uid {getattr(os, 'geteuid', lambda: -1)()}: {seat_socket}")
 write_status("seat_ready", detail=str(seat_socket))
 chromium = ["chromium", "--ozone-platform=wayland", "--enable-features=UseOzonePlatform", "--kiosk", "--no-first-run", "--disable-session-crashed-bubble", "--disable-infobars", "--disable-translate", "--disable-background-networking", "--autoplay-policy=no-user-gesture-required", URL]
+if RENDER_PROFILE == "pi-gpu":
+    # Opt-in A/B profile only: keep the proven baseline as the default until
+    # physical HDMI capture confirms Raspberry Pi GPU/compositor behaviour.
+    chromium[1:1] = ["--enable-gpu-rasterization", "--enable-zero-copy", "--ignore-gpu-blocklist"]
 phase = "compositor"
 process = subprocess.Popen(["cage", "-d", "--", *chromium], env=environment)
 socket = Path(environment["XDG_RUNTIME_DIR"]) / environment["WAYLAND_DISPLAY"]
@@ -76,5 +83,5 @@ phase = "mode"
 result = subprocess.run(["wlr-randr", "--output", connector, "--mode", selected], env=environment, capture_output=True, text=True, timeout=5, check=False)
 if result.returncode != 0:
     process.terminate(); fail(f"mode selection failed: {(result.stderr or result.stdout).strip()[:300]}")
-write_status("mode_confirmed", detail=f"Chromium launched at {URL}", actual_mode=mode)
+write_status("mode_confirmed", detail=f"Chromium launched at {URL} ({RENDER_PROFILE})", actual_mode=mode)
 raise SystemExit(process.wait())
