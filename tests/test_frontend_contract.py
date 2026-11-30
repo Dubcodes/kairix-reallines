@@ -179,6 +179,8 @@ class FrontendContractCase(unittest.TestCase):
             self.assertIn(f"node --check app/static/js/{name}.js", workflow)
         for name in ("calibration_contract", "preview", "preview_media", "development_presentation", "dot_lock", "dot_calibration_ui"):
             self.assertIn(f"node --check app/static/js/{name}.js", workflow)
+        self.assertIn("node --check app/static/js/presentation_smoothing.js", workflow)
+        self.assertIn("node --test tests/test_presentation_smoothing.mjs", workflow)
 
     def test_preview_and_clean_gfx_contracts_are_separate(self):
         main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
@@ -188,7 +190,7 @@ class FrontendContractCase(unittest.TestCase):
         self.assertIn('@app.get("/preview")', main)
         self.assertIn("PresentationSmoother", preview)
         self.assertIn("const presented=applyDevelopmentPresentation(state)", preview)
-        self.assertIn("renderScene(canvas,smoother.apply(presented)", preview)
+        self.assertIn("renderScene(canvas,smoother.apply(presented,now)", preview)
         self.assertIn("allowProvisional:true", preview)
         renderer = (STATIC / "js" / "render.js").read_text(encoding="utf-8")
         self.assertIn("state.render_camera", renderer)
@@ -449,7 +451,7 @@ class FrontendContractCase(unittest.TestCase):
         self.assertIn("drawGfxCalibrationOverlay", gfx)
         scene_call = "renderScene(c,presented"
         overlay_call = "drawGfxCalibrationOverlay(c,presented)"
-        self.assertIn("const presented=smoother.apply(applyDevelopmentPresentation(state))", gfx)
+        self.assertIn("const presented=smoother.apply(applyDevelopmentPresentation(state),now)", gfx)
         self.assertIn(scene_call, gfx)
         self.assertIn(overlay_call, gfx)
         self.assertLess(gfx.index(scene_call), gfx.index(overlay_call), "GFX calibration overlay must share the same smoothed presentation frame")

@@ -23,6 +23,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: node --test tests/editor_math.test.mjs
       - run: node --test tests/frontend_contract.test.mjs
+      - run: node --test tests/test_presentation_smoothing.mjs
       - name: Syntax-check operator JavaScript
         run: |
           node --check app/static/js/common.js
@@ -39,6 +40,7 @@ jobs:
           node --check app/static/js/development_presentation.js
           node --check app/static/js/render.js
           node --check app/static/js/pose_order.js
+          node --check app/static/js/presentation_smoothing.js
       - run: python -m compileall -q app tests
 
   native-linux:
