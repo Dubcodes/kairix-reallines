@@ -1,8 +1,11 @@
 import asyncio
 import json
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from app.performance import RuntimeProfiler
+from app.state import StateStore
 from app.websocket_output import ClientOutput
 
 
@@ -102,3 +105,28 @@ class WebSocketOutputCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(timing["wall"]["samples"], 1)
         finally:
             await output.stop()
+
+    async def test_broadcast_serializes_once_for_multiple_clients(self):
+        async def failed(_exc):
+            return None
+        sockets = [FakeSocket() for _ in range(3)]
+        outputs = [ClientOutput(socket, failed) for socket in sockets]
+        for output in outputs:
+            output.start()
+        owner = SimpleNamespace(
+            clients=set(sockets), client_outputs=dict(zip(sockets, outputs)),
+            runtime_profiler=None,
+        )
+        async def unregister(client):
+            owner.clients.discard(client)
+        owner.unregister_websocket = unregister
+        try:
+            message = {"type": "pose", "data": {"sequence": 7, "label": "✓"}}
+            with patch("app.state.serialize_message", wraps=__import__("app.state", fromlist=["serialize_message"]).serialize_message) as encode:
+                await StateStore.broadcast(owner, message)
+            await asyncio.sleep(.01)
+            self.assertEqual(encode.call_count, 1)
+            self.assertTrue(all(socket.messages == [message] for socket in sockets))
+        finally:
+            for output in outputs:
+                await output.stop()

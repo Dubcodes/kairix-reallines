@@ -6,6 +6,10 @@ from collections import deque
 from typing import Any, Awaitable, Callable
 
 
+def serialize_message(message: dict[str, Any]) -> str:
+    return json.dumps(message, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
 class ClientOutput:
     """Bounded single-writer WebSocket output with latest-pose coalescing."""
 
@@ -15,9 +19,9 @@ class ClientOutput:
         self.on_error = on_error
         self.critical_capacity = critical_capacity
         self.profiler = profiler
-        self.critical: deque[dict[str, Any]] = deque()
-        self.latest_pose: dict[str, Any] | None = None
-        self.latest_overlay: dict[str, Any] | None = None
+        self.critical: deque[tuple[dict[str, Any], str | None]] = deque()
+        self.latest_pose: tuple[dict[str, Any], str | None] | None = None
+        self.latest_overlay: tuple[dict[str, Any], str | None] | None = None
         self.event = asyncio.Event()
         self.task: asyncio.Task | None = None
         self.closed = False
@@ -29,22 +33,22 @@ class ClientOutput:
         if self.task is None:
             self.task = asyncio.create_task(self._run(), name="websocket-client-output")
 
-    def enqueue(self, message: dict[str, Any]) -> bool:
+    def enqueue(self, message: dict[str, Any], serialized: str | None = None) -> bool:
         if self.closed:
             return False
         if message.get("type") == "pose":
             if self.latest_pose is not None:
                 self.coalesced_poses += 1
-            self.latest_pose = message
+            self.latest_pose = (message, serialized)
         elif message.get("type") == "calibration_overlay":
-            self.latest_overlay = message
+            self.latest_overlay = (message, serialized)
         else:
             if len(self.critical) >= self.critical_capacity:
                 self.critical_overflows += 1
                 self.closed = True
                 self.event.set()
                 return False
-            self.critical.append(message)
+            self.critical.append((message, serialized))
         self.event.set()
         return True
 
@@ -53,15 +57,15 @@ class ClientOutput:
             while not self.closed:
                 await self.event.wait()
                 while self.critical and not self.closed:
-                    await self._send(self.critical.popleft())
+                    await self._send(*self.critical.popleft())
                     self.sent_messages += 1
                 if self.latest_pose is not None and not self.closed:
                     pose, self.latest_pose = self.latest_pose, None
-                    await self._send(pose)
+                    await self._send(*pose)
                     self.sent_messages += 1
                 if self.latest_overlay is not None and not self.closed:
                     overlay, self.latest_overlay = self.latest_overlay, None
-                    await self._send(overlay)
+                    await self._send(*overlay)
                     self.sent_messages += 1
                 if not self.critical and self.latest_pose is None and self.latest_overlay is None:
                     self.event.clear()
@@ -71,13 +75,16 @@ class ClientOutput:
             self.closed = True
             await self.on_error(exc)
 
-    async def _send(self, message: dict[str, Any]) -> None:
+    async def _send(self, message: dict[str, Any], serialized: str | None = None) -> None:
+        if serialized is not None:
+            await self.websocket.send_text(serialized)
+            return
         if self.profiler is None:
             await self.websocket.send_json(message)
             return
         message_type = str(message.get("type") or "unknown")
         with self.profiler.measure(f"websocket_{message_type}_serialization"):
-            payload = json.dumps(message, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            payload = serialize_message(message)
         await self.websocket.send_text(payload)
 
     async def stop(self) -> None:

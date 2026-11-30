@@ -23,7 +23,7 @@ from .tracking import AXES, ENCODER_SOURCES, POSITION_ENCODER_AXES, REQUIRED_AXE
 from .world_calibration import CalibrationError, TARGET_POINTS, default_world_calibration, solve_world_calibration, synthetic_observations, target_points, utc_now, validate_target
 from .dot_calibration import DotCalibrationError, default_dot_calibration, evaluate_dot_world_solution, review_only_world_eligible, metric_rectangle_model_points, model_points_from_saved_history, normalise_dot_calibration, solve_dot_calibration, solve_dot_world_reference
 from .pico_processing import DEFAULT_PICO_PROCESSING, normalise_pico_processing
-from .websocket_output import ClientOutput
+from .websocket_output import ClientOutput, serialize_message
 from .measured_targets import default_measured_targets, normalise_measured_targets, validate_measured_target
 
 DEFAULT_CAMERA = {"source": "simulator", "x": 0.0, "y": 0.0, "z": 1.7, "pan": 0.0, "tilt": -8.0, "roll": 0.0, "fov": 60.0, "height": 1.7, "valid": True, "world_valid": False, "raw_pan": 0, "raw_tilt": 0, "updated_mono": 0.0}
@@ -1138,10 +1138,18 @@ class StateStore:
 
     async def broadcast(self, message: dict[str, Any]) -> None:
         dead: list[WebSocket] = []
+        serialized: str | None = None
+        if self.client_outputs:
+            message_type = str(message.get("type") or "unknown")
+            if self.runtime_profiler is None:
+                serialized = serialize_message(message)
+            else:
+                with self.runtime_profiler.measure(f"websocket_{message_type}_shared_serialization"):
+                    serialized = serialize_message(message)
         for client in list(self.clients):
             output = self.client_outputs.get(client)
             if output is not None:
-                if not output.enqueue(message):
+                if not output.enqueue(message, serialized):
                     dead.append(client)
                 continue
             try:
