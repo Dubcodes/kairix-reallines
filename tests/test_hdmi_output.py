@@ -73,18 +73,39 @@ class HdmiOutputCase(unittest.TestCase):
                 await asyncio.gather(*(main._hdmi_status() for _ in range(8)))
         asyncio.run(scenario())
         self.assertEqual(calls, 1)
-    def test_discovery_and_system_status_are_cached(self):
+    def test_inactive_status_avoids_discovery_and_uses_long_cache(self):
         with tempfile.TemporaryDirectory() as directory:
+            now = [0.0]
             calls = []
             def runner(args, **_kwargs):
                 calls.append(args[0])
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
-            service = HdmiOutputService(Path(directory), runner=runner)
+            service = HdmiOutputService(Path(directory), runner=runner, clock=lambda: now[0])
             service._modetest = lambda: calls.append("modetest") or MODETEST
             service.status()
-            service.status()
-            self.assertEqual(calls.count("modetest"), 1)
+            for second in range(5, 300, 5):
+                now[0] = second
+                service.status()
+            self.assertEqual(calls.count("modetest"), 0)
             self.assertEqual(calls.count("systemctl"), 1)
+            now[0] = 301
+            service.status()
+            self.assertEqual(calls.count("systemctl"), 2)
+
+    def test_active_status_retains_short_cache_and_discovers_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            now = [0.0]
+            calls = []
+            def runner(args, **_kwargs):
+                calls.append(args[0])
+                if args[0] == "systemctl":
+                    return SimpleNamespace(returncode=0, stdout="LoadState=loaded\nActiveState=active\n", stderr="")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            service = HdmiOutputService(Path(directory), runner=runner, clock=lambda: now[0])
+            service._modetest = lambda: calls.append("modetest") or MODETEST
+            service.status(); now[0] = 6; service.status()
+            self.assertEqual(calls.count("systemctl"), 2)
+            self.assertEqual(calls.count("modetest"), 1)
 
     def test_explicit_refresh_repeats_discovery(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -95,6 +116,16 @@ class HdmiOutputCase(unittest.TestCase):
             service.connectors()
             service.refresh_connectors()
             self.assertEqual(len(calls), 2)
+
+    def test_explicit_status_refresh_discovers_even_while_inactive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = HdmiOutputService(Path(directory))
+            calls = []
+            service._modetest = lambda: calls.append(True) or MODETEST
+            service._systemd_status_uncached = lambda: {"installed": True, "active": False, "state": "dead", "enabled": False, "exit_status": 0}
+            service.status()
+            service.status(refresh=True)
+            self.assertEqual(len(calls), 1)
     def test_modetest_parser_preserves_exact_refresh_modes(self):
         modes = parse_modetest_modes(MODETEST)
         self.assertEqual(modes["HDMI-A-2"], ["1920x1080@50.00", "1920x1080@60.00"])

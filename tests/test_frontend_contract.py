@@ -249,9 +249,14 @@ class FrontendContractCase(unittest.TestCase):
         engineering = (STATIC / "js" / "engineering.js").read_text(encoding="utf-8")
         main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
         self.assertIn('id="refreshHdmi"', html)
+        self.assertIn('id="hdmiDetails"', html)
+        self.assertIn('id="nativeDetails"', html)
         self.assertIn("/api/hdmi-output/refresh", engineering)
         self.assertIn("ThreadPoolExecutor(max_workers=1", main)
         self.assertIn("run_in_executor(hdmi_executor", main)
+        self.assertNotIn("setInterval(refreshHdmi", engineering)
+        self.assertNotIn("setInterval(refreshNative", engineering)
+        self.assertIn("details.addEventListener('toggle'", engineering)
 
     def test_marker_edit_updates_use_coalesced_overlay_messages(self):
         state = (ROOT / "app" / "state.py").read_text(encoding="utf-8")
@@ -546,7 +551,7 @@ class FrontendContractCase(unittest.TestCase):
         self.assertNotIn("<details open><summary>Advanced", html)
         self.assertIn("Advanced encoder configuration", source)
         self.assertLess(source.index("${encoder?referenceControls:''}"), source.index("Advanced encoder configuration"))
-        self.assertIn("backgroundPollMs={stability:2500,diagnostics:5000,hdmi:5000,network:10000,system:10000}", source)
+        self.assertIn("backgroundPollMs={stability:2500,diagnostics:5000,network:10000,system:10000}", source)
         self.assertIn(".advanced-panel { order:20; }", css)
         self.assertIn("min-height:44px", css)
 
@@ -608,12 +613,15 @@ class FrontendContractCase(unittest.TestCase):
             self.assertIn("gpio,input", source)
         production_service = (ROOT / "installer" / "kairix-reallines.service").read_text(encoding="utf-8")
         self.assertIn("SupplementaryGroups=gpio input", production_service)
+        self.assertIn("--ws-per-message-deflate false", production_service)
+        self.assertIn("--ws-per-message-deflate false", (ROOT / "installer" / "install-dev.sh").read_text(encoding="utf-8"))
 
     def test_stable_development_operation_is_reversible_and_never_implicit(self):
         source = (ROOT / "installer" / "kairix-dev-operation-mode").read_text(encoding="utf-8")
         self.assertIn('MODE="${1:-}"', source)
         self.assertIn('if [[ "$MODE" == "stable" ]]', source)
         self.assertIn("--no-proxy-headers", source)
+        self.assertIn("--ws-per-message-deflate false", source)
         self.assertIn("--reload", (ROOT / "installer" / "install-dev.sh").read_text(encoding="utf-8"))
         self.assertNotIn("--reload", source.split('if [[ "$MODE" == "stable" ]]', 1)[1].split("else", 1)[0])
         self.assertIn('if [[ "$RESTART" == "--restart" ]]', source)

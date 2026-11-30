@@ -66,7 +66,7 @@ For stable operation without Uvicorn filesystem reload monitoring, prepare the r
 sudo ./installer/kairix-dev-operation-mode stable
 ```
 
-After confirming a maintenance window, apply it with `sudo systemctl restart kairix-reallines-dev.service`. Return to edit-and-reload development mode with `sudo ./installer/kairix-dev-operation-mode reload`, followed by the same deliberate restart. Passing `--restart` performs that restart immediately; do so only when graphics output is not in use. Both modes retain the same checkout, data path, port and `--no-proxy-headers` transport policy.
+After confirming a maintenance window, apply it with `sudo systemctl restart kairix-reallines-dev.service`. Return to edit-and-reload development mode with `sudo ./installer/kairix-dev-operation-mode reload`, followed by the same deliberate restart. Passing `--restart` performs that restart immediately; do so only when graphics output is not in use. Both modes retain the same checkout, data path and port. The stable service disables WebSocket per-message compression so pose delivery does not compete with the event loop for deflate work on the wired production LAN. This is reversible for an isolated comparison by changing `--ws-per-message-deflate false` to `true` in the service override and restarting during a maintenance window; do not run both variants simultaneously.
 
 After the script runs, set the Samba password once:
 

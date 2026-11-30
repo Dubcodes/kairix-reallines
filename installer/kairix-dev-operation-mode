@@ -29,7 +29,7 @@ if [[ "$MODE" == "stable" ]]; then
   cat > "$DROPIN" <<EOF
 [Service]
 ExecStart=
-ExecStart=${VENV}/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 --no-proxy-headers
+ExecStart=${VENV}/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 --no-proxy-headers --ws-per-message-deflate false
 EOF
   chown root:root "$DROPIN"
   chmod 0644 "$DROPIN"

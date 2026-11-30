@@ -76,7 +76,8 @@ class HdmiOutputService:
     def __init__(self, data_dir: Path, *, sysfs_root: Path = Path("/sys/class/drm"),
                  runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
                  helper: str | None = None, clock: Callable[[], float] = time.monotonic,
-                 discovery_ttl: float = 30.0, status_ttl: float = 5.0) -> None:
+                 discovery_ttl: float = 30.0, status_ttl: float = 5.0,
+                 inactive_status_ttl: float = 300.0) -> None:
         self.path = Path(data_dir) / "hdmi_output.json"
         self.sysfs_root = sysfs_root
         self.runner = runner
@@ -84,6 +85,7 @@ class HdmiOutputService:
         self.clock = clock
         self.discovery_ttl = max(1.0, float(discovery_ttl))
         self.status_ttl = max(1.0, float(status_ttl))
+        self.inactive_status_ttl = max(self.status_ttl, float(inactive_status_ttl))
         self._operation_lock = threading.Lock()
         self._connector_cache: tuple[float, list[dict[str, Any]]] | None = None
         self._systemd_cache: tuple[float, dict[str, Any]] | None = None
@@ -176,17 +178,24 @@ class HdmiOutputService:
         now = self.clock()
         with self._operation_lock:
             cached = self._systemd_cache
-            if not refresh and cached is not None and now - cached[0] < self.status_ttl:
+            ttl = self.status_ttl if cached and cached[1].get("active") else self.inactive_status_ttl
+            if not refresh and cached is not None and now - cached[0] < ttl:
                 return deepcopy(cached[1])
             result = self._systemd_status_uncached()
             self._systemd_cache = (self.clock(), result)
             return deepcopy(result)
 
     def status(self, *, refresh: bool = False) -> dict[str, Any]:
-        connectors = self.refresh_connectors() if refresh else self.connectors()
+        systemd = self._systemd_status(refresh=refresh)
+        # An inactive output cannot benefit from repeated DRM mode discovery.
+        # Retain the last explicit/active discovery until Refresh or an action.
+        if refresh or systemd["active"]:
+            connectors = self._connectors(refresh=refresh)
+        else:
+            with self._operation_lock:
+                connectors = deepcopy(self._connector_cache[1]) if self._connector_cache else []
         selected = next((item for item in connectors if item["name"] == self.config["connector"]), None)
         helper_available = Path(self.helper).is_file() and os.access(self.helper, os.X_OK)
-        systemd = self._systemd_status(refresh=refresh)
         runtime_path = self.path.with_name("hdmi_runtime_status.json")
         try:
             runtime = json.loads(runtime_path.read_text(encoding="utf-8"))

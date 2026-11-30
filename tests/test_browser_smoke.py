@@ -112,8 +112,12 @@ class RealBrowserSmokeCase(unittest.TestCase):
         page.set_viewport_size({"width": 390, "height": 844})
         page.goto(f"{self.base}/engineering")
         page.wait_for_selector("#trackingAxes .axis-card")
-        for selector in (".setup-overview", "#fieldReadiness", "#trackingAxes", "#developmentOverrides", "#hdmiStatus"):
+        for selector in (".setup-overview", "#fieldReadiness", "#trackingAxes", "#developmentOverrides"):
             self.assertTrue(page.locator(selector).is_visible(), selector)
+        self.assertFalse(page.locator("#hdmiDetails").get_attribute("open"))
+        self.assertFalse(page.locator("#hdmiStatus").is_visible())
+        page.locator("#hdmiDetails summary").click()
+        page.wait_for_selector("#hdmiStatus", state="visible")
         self.assertFalse(page.locator("#picoProcessingMode").is_visible())
         self.assertFalse(page.locator("#runtimeProfile").is_visible())
         self.assertTrue(page.get_by_text("Advanced — Pico data processing and telemetry", exact=True).is_visible())

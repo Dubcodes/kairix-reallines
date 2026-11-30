@@ -485,6 +485,7 @@ byId('stabilityExportScope').onchange=updateStabilityExportLinks;
 updateStabilityExportLinks();
 byId('hdmiConnector').onchange=()=>{hdmiControlsDirty=true;const selected=hdmiState?.connectors?.find(item=>item.name===byId('hdmiConnector').value);byId('hdmiMode').replaceChildren(...(selected?.modes||[]).map(value=>new Option(value,value)));};byId('hdmiMode').onchange=()=>{hdmiControlsDirty=true;};byId('saveHdmi').onclick=()=>hdmiOperation('/api/hdmi-output',{method:'PATCH',body:JSON.stringify({values:{connector:byId('hdmiConnector').value,mode:byId('hdmiMode').value}})});byId('resetHdmi').onclick=()=>hdmiOperation('/api/hdmi-output/reset');document.querySelectorAll('[data-hdmi-action]').forEach(button=>button.onclick=()=>hdmiOperation(`/api/hdmi-output/${button.dataset.hdmiAction}`));
 byId('refreshHdmi').onclick=()=>hdmiOperation('/api/hdmi-output/refresh');
+for(const [id,load] of [['hdmiDetails',refreshHdmi],['nativeDetails',refreshNative]]){const details=byId(id);details.addEventListener('toggle',()=>{if(details.open)load();});}
 document.querySelectorAll('[data-native-action]').forEach(button=>button.onclick=()=>nativeOperation(button.dataset.nativeAction));
 
 async function savePicoProcessing(values){
@@ -580,12 +581,10 @@ function connectionStatus(status,detail){
 }
 
 connectState(renderState,'engineering',connectionStatus);
-const backgroundPollMs={stability:2500,diagnostics:5000,hdmi:5000,network:10000,system:10000};
+const backgroundPollMs={stability:2500,diagnostics:5000,network:10000,system:10000};
 refreshBrowserMetrics();setInterval(refreshBrowserMetrics,backgroundPollMs.diagnostics);
 refreshStability();setInterval(refreshStability,backgroundPollMs.stability);
 refreshRuntimeProfile();setInterval(refreshRuntimeProfile,backgroundPollMs.diagnostics);
-refreshHdmi();setInterval(refreshHdmi,backgroundPollMs.hdmi);
-refreshNative();setInterval(refreshNative,backgroundPollMs.diagnostics);
 async function refreshSystem(){try{const system=await api('/api/system');byId('system').innerHTML=Object.entries(system).map(([key,value])=>`<div>${escapeHtml(key)}</div><div>${escapeHtml(value)}</div>`).join('');}catch(error){byId('system').textContent=`System information unavailable: ${error}`;logFrontend('engineering','system_fetch_error',{error:String(error)});}}refreshSystem();setInterval(refreshSystem,backgroundPollMs.system);
 refreshNetwork();setInterval(refreshNetwork,backgroundPollMs.network);
 refreshPowerStatus();setInterval(refreshPowerStatus,10000);
