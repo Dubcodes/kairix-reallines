@@ -92,6 +92,8 @@ class RealBrowserSmokeCase(unittest.TestCase):
         self.assertEqual(page.input_value("#picoProcessingMode"), "every", page.text_content("#uiStatus") + " " + (page.get_attribute("#uiStatus", "title") or ""))
         self.assertEqual(page.input_value("#picoEveryRate"), "450")
         self.assertTrue(page.is_disabled('[data-power-action="reboot"]'))
+        page.locator("#powerDetails summary").click()
+        page.wait_for_function("!document.querySelector('#powerSecurityStatus').textContent.startsWith('Open this panel')")
         self.assertIn(page.text_content("#powerSecurityStatus"), {"Secure administration is not configured on this Pi.", "HTTPS REQUIRED — power controls are disabled on this HTTP page."})
 
     def test_engineering_profile_creation_and_failed_action_feedback(self):

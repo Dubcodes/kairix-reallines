@@ -241,6 +241,22 @@ class TrackingStabilityRecorder:
                 self._append_locked({"stage": "blocking_operation", "mono": float(timestamp),
                                      "operation": str(name), "elapsed_ms": round(float(elapsed_ms), 3)})
 
+    def record_diagnostic_operation(self, name: str, started_mono: float,
+                                    ended_mono: float, process_cpu_ms: float) -> None:
+        """Correlate low-rate diagnostics with pose gaps without touching publication."""
+        event = {
+            "stage": "diagnostic_operation", "mono": float(ended_mono),
+            "utc_s": time.time(), "operation": str(name)[:120],
+            "started_mono": round(float(started_mono), 6),
+            "ended_mono": round(float(ended_mono), 6),
+            "elapsed_ms": round(max(0.0, (ended_mono - started_mono) * 1000.0), 3),
+            "process_cpu_ms": round(max(0.0, float(process_cpu_ms)), 3),
+        }
+        with self._lock:
+            self._append_recent_locked(event)
+            if self._active:
+                self._append_locked(event)
+
     def record_browser_metrics(self, report: dict[str, Any], timestamp: float) -> None:
         metrics = report.get("metrics") or {}
         with self._lock:

@@ -276,12 +276,27 @@ async def power_transition_gate(request: Request, call_next):
 @app.middleware("http")
 async def request_logging(request: Request, call_next):
     start = time.monotonic()
+    cpu_start = time.process_time()
     try:
         response = await call_next(request)
     except Exception as exc:
         debug.error("http_exception", path=request.url.path, error=repr(exc))
         raise
     elapsed = (time.monotonic() - start) * 1000.0
+    diagnostic_paths = {
+        "/api/browser-metrics", "/api/performance", "/api/tracking-stability",
+        "/api/network-status", "/api/system", "/api/system-power/status",
+        "/api/hdmi-output", "/api/native-output",
+    }
+    # Keep ordinary compact browser reports allocation-free beyond their normal
+    # handling. Only retain a correlation event when a diagnostic request was
+    # slow enough to be relevant to a 20-ms publication deadline.
+    if request.url.path in diagnostic_paths and elapsed >= 5.0:
+        ended = time.monotonic()
+        stability_recorder.record_diagnostic_operation(
+            f"http_{request.method.lower()}_{request.url.path.removeprefix('/api/').replace('/', '_')}",
+            start, ended, (time.process_time() - cpu_start) * 1000.0,
+        )
     quiet_paths = {"/api/pose", "/api/browser-metrics", "/api/performance", "/api/tracking-stability", "/api/hdmi-output"}
     if not request.url.path.startswith("/static/") and request.url.path not in quiet_paths:
         debug.app("http_request", method=request.method, path=request.url.path, status=response.status_code, ms=round(elapsed, 3))
@@ -582,8 +597,22 @@ async def performance_status():
     # Statistical percentile calculation and Pico status sorting must not
     # occupy Uvicorn's event loop while tracking/pose tasks are due.
     # This is temporary GIL-sharing mitigation, not process isolation.
+    started = time.monotonic()
+    cpu_started = time.process_time()
     result = await asyncio.to_thread(runtime_profiler.snapshot)
+    ended = time.monotonic()
+    stability_recorder.record_diagnostic_operation(
+        "runtime_profiler_snapshot", started, ended,
+        (time.process_time() - cpu_started) * 1000.0,
+    )
+    started = time.monotonic()
+    cpu_started = time.process_time()
     result["pico"] = await asyncio.to_thread(source_manager.pico_status)
+    ended = time.monotonic()
+    stability_recorder.record_diagnostic_operation(
+        "pico_status_snapshot", started, ended,
+        (time.process_time() - cpu_started) * 1000.0,
+    )
     result["event_loop_watchdog"] = event_loop_watchdog.status()
     result["power"] = await asyncio.shield(power_status_inflight)
     if power_status_inflight.done():

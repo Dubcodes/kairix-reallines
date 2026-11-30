@@ -258,6 +258,22 @@ class FrontendContractCase(unittest.TestCase):
         self.assertNotIn("setInterval(refreshNative", engineering)
         self.assertIn("details.addEventListener('toggle'", engineering)
 
+    def test_collapsed_engineering_diagnostics_do_not_poll_the_backend(self):
+        html = (STATIC / "engineering.html").read_text(encoding="utf-8")
+        engineering = (STATIC / "js" / "engineering.js").read_text(encoding="utf-8")
+        for control_id in (
+            "stabilityDetails", "browserMetricsDetails", "systemDetails", "powerDetails",
+            "refreshDiagnostics", "refreshBrowserMetrics", "refreshNetwork",
+        ):
+            self.assertIn(f'id="{control_id}"', html)
+        for function in (
+            "refreshBrowserMetrics", "refreshStability", "refreshRuntimeProfile",
+            "refreshSystem", "refreshNetwork", "refreshPowerStatus",
+        ):
+            self.assertNotIn(f"setInterval({function}", engineering)
+        self.assertIn("['stabilityDetails',[refreshStability,refreshRuntimeProfile]]", engineering)
+        self.assertIn("refreshNetwork();", engineering)
+
     def test_marker_edit_updates_use_coalesced_overlay_messages(self):
         state = (ROOT / "app" / "state.py").read_text(encoding="utf-8")
         common = (STATIC / "js" / "common.js").read_text(encoding="utf-8")
@@ -551,7 +567,7 @@ class FrontendContractCase(unittest.TestCase):
         self.assertNotIn("<details open><summary>Advanced", html)
         self.assertIn("Advanced encoder configuration", source)
         self.assertLess(source.index("${encoder?referenceControls:''}"), source.index("Advanced encoder configuration"))
-        self.assertIn("backgroundPollMs={stability:2500,diagnostics:5000,network:10000,system:10000}", source)
+        self.assertNotIn("backgroundPollMs=", source)
         self.assertIn(".advanced-panel { order:20; }", css)
         self.assertIn("min-height:44px", css)
 

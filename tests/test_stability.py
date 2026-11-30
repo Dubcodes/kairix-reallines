@@ -151,6 +151,17 @@ class TrackingStabilityRecorderCase(unittest.TestCase):
         self.assertEqual(status["event_count"], 1_000)
         self.assertEqual(status["dropped_by_capacity"], 5)
 
+    def test_diagnostic_operations_record_bounded_start_end_correlation(self):
+        self.recorder.start(10)
+        self.recorder.record_diagnostic_operation("runtime_profiler_snapshot", 100.0, 100.075, 61.25)
+        capture = [json.loads(row) for row in self.recorder.export_jsonl("capture").splitlines()]
+        event = next(row for row in capture if row["stage"] == "diagnostic_operation")
+        self.assertEqual(event["operation"], "runtime_profiler_snapshot")
+        self.assertEqual(event["started_mono"], 100.0)
+        self.assertEqual(event["ended_mono"], 100.075)
+        self.assertAlmostEqual(event["elapsed_ms"], 75.0)
+        self.assertEqual(event["process_cpu_ms"], 61.25)
+
 
 class StabilityInactiveRuntimeCase(unittest.IsolatedAsyncioTestCase):
     async def test_inactive_probe_does_not_request_an_extra_render_pose(self):
