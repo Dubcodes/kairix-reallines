@@ -23,6 +23,9 @@ NUMERIC_FIELDS = {
     "server_pose_gap_p95_ms_5s", "server_pose_gap_p99_ms_5s", "server_pose_gap_max_ms_5s",
     "browser_pose_gap_max_ms_5s", "server_pose_gaps_over_40ms_5s", "server_pose_gaps_over_60ms_5s",
     "server_pose_gaps_over_100ms_5s",
+    "acquisition_to_publish_p95_ms_5s", "acquisition_to_publish_max_ms_5s",
+    "delivery_to_frame_p95_ms_5s", "delivery_to_frame_max_ms_5s",
+    "acquisition_to_frame_lower_bound_p95_ms_5s", "acquisition_to_frame_lower_bound_max_ms_5s",
     "output_queue_queued", "output_queue_coalesced", "output_queue_overflows",
 }
 TEXT_FIELDS = {"visibility_state", "transport_mode"}

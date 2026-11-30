@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.tracking_consumer import adopt, dedicated_pose_consumer_loop
+from app.tracking_consumer import adopt, advance_deadline, dedicated_pose_consumer_loop
 
 
 class FakeHistory:
@@ -56,6 +56,14 @@ class AdoptTests(unittest.TestCase):
 
 
 class PublicationTests(unittest.IsolatedAsyncioTestCase):
+    def test_missed_ticks_resume_on_future_boundary_without_backlog(self):
+        deadline, skipped = advance_deadline(10.020, .020, 10.095)
+        self.assertAlmostEqual(deadline, 10.115)
+        self.assertEqual(skipped, 3)
+        deadline, skipped = advance_deadline(deadline, .020, 10.116)
+        self.assertAlmostEqual(deadline, 10.135)
+        self.assertEqual(skipped, 0)
+
     async def test_one_publish_per_consumer_cycle(self):
         store=FakeStore()
         state={'producer_id':44,'generation':1,'tracking':store.tracking,

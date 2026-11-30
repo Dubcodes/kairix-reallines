@@ -13,10 +13,10 @@ export function poseIdentity(state){
   return Number.isFinite(timestamp)?`${timestamp}:${state?.render_camera?.interpolation_status||''}:${state?.render_camera?.valid===true?'valid':'invalid'}`:null;
 }
 
-export function createBrowserMetrics(){return{started:null,lastPose:null,lastFrame:null,lastRenderDuration:0,lastPoseKey:null,lastIncomingPoseKey:null,poseCount:0,frameCount:0,heldPoses:0,missingPoses:0,stalePoses:0,invalidTrackingFrames:0,duplicatePoseMessages:0,poseIntervals:[],frameIntervals:[],renderDurations:[],rafWaits:[],poseTimes:[],frameTimes:[],timedPoseIntervals:[],timedFrameIntervals:[],timedRenderDurations:[],timedRafWaits:[],canvasWidth:0,canvasHeight:0,dpr:1,lastPublish:0,lastRemotePublish:0,lastServerMono:null,timedServerPoseGaps:[],transportMode:'connecting',outputQueueQueued:0,outputQueueCoalesced:0,outputQueueOverflows:0};}
+export function createBrowserMetrics(){return{started:null,lastPose:null,lastFrame:null,lastRenderDuration:0,lastPoseKey:null,lastIncomingPoseKey:null,lastAcquisitionToPublishMs:null,poseCount:0,frameCount:0,heldPoses:0,missingPoses:0,stalePoses:0,invalidTrackingFrames:0,duplicatePoseMessages:0,poseIntervals:[],frameIntervals:[],renderDurations:[],rafWaits:[],poseTimes:[],frameTimes:[],timedPoseIntervals:[],timedFrameIntervals:[],timedRenderDurations:[],timedRafWaits:[],timedAcquisitionToPublish:[],timedDeliveryToFrame:[],timedAcquisitionToFrameLowerBound:[],canvasWidth:0,canvasHeight:0,dpr:1,lastPublish:0,lastRemotePublish:0,lastServerMono:null,timedServerPoseGaps:[],transportMode:'connecting',outputQueueQueued:0,outputQueueCoalesced:0,outputQueueOverflows:0};}
 const tracker=page=>{if(!trackers.has(page))trackers.set(page,createBrowserMetrics());return trackers.get(page);};
 
-export function noteIncomingPose(metrics,now,poseKey=null,transport=null,serverMono=null){
+export function noteIncomingPose(metrics,now,poseKey=null,transport=null,serverMono=null,acquisitionMono=null){
   if(metrics.started===null)metrics.started=now;
   // Compare *intervals* in server monotonic time with intervals observed in
   // the browser: absolute clocks aren't synchronized and must not be subtracted.
@@ -27,6 +27,11 @@ export function noteIncomingPose(metrics,now,poseKey=null,transport=null,serverM
       timed(metrics.timedServerPoseGaps,now,gap);
     }
     if(metrics.lastServerMono===null||stamp>metrics.lastServerMono)metrics.lastServerMono=stamp;
+    const acquired=Number(acquisitionMono);
+    if(acquisitionMono!==null&&Number.isFinite(acquired)&&acquired>0&&stamp>=acquired){
+      const age=(stamp-acquired)*1000;
+      if(age<=10000){metrics.lastAcquisitionToPublishMs=age;timed(metrics.timedAcquisitionToPublish,now,age);}
+    }
   }
   if(metrics.lastPose!==null){const interval=now-metrics.lastPose;limited(metrics.poseIntervals,interval);timed(metrics.timedPoseIntervals,now,interval);}
   if(poseKey!==null&&poseKey===metrics.lastIncomingPoseKey)metrics.duplicatePoseMessages+=1;
@@ -39,6 +44,7 @@ export function noteRenderedFrame(metrics,{now,renderDurationMs,poseKey=null,pos
   if(metrics.lastFrame!==null){const interval=now-metrics.lastFrame,wait=Math.max(0,interval-metrics.lastRenderDuration);limited(metrics.frameIntervals,interval);timed(metrics.timedFrameIntervals,now,interval);limited(metrics.rafWaits,wait);timed(metrics.timedRafWaits,now,wait);}
   const duration=Math.max(0,renderDurationMs);metrics.lastFrame=now;metrics.frameCount+=1;metrics.frameTimes.push(now);while(metrics.frameTimes.length&&now-metrics.frameTimes[0]>30000)metrics.frameTimes.shift();limited(metrics.renderDurations,duration);timed(metrics.timedRenderDurations,now,duration);
   metrics.lastRenderDuration=duration;
+  if(metrics.lastPose!==null){const deliveryToFrame=Math.max(0,now-metrics.lastPose);timed(metrics.timedDeliveryToFrame,now,deliveryToFrame);if(metrics.lastAcquisitionToPublishMs!==null)timed(metrics.timedAcquisitionToFrameLowerBound,now,metrics.lastAcquisitionToPublishMs+deliveryToFrame);}
   if(poseKey===null||poseKey===undefined)metrics.missingPoses+=1;
   else if(poseKey===metrics.lastPoseKey)metrics.heldPoses+=1;
   metrics.lastPoseKey=poseKey;
@@ -50,7 +56,7 @@ export function noteRenderedFrame(metrics,{now,renderDurationMs,poseKey=null,pos
 export function browserMetricsSummary(metrics,now=metrics.lastFrame??metrics.lastPose??0){
   const elapsed=Math.max(.001,(now-(metrics.started??now))/1000);
   const mean=values=>values.length?values.reduce((sum,value)=>sum+value,0)/values.length:null;
-  const frame5=windowValues(metrics.timedFrameIntervals,now,5000),frame30=windowValues(metrics.timedFrameIntervals,now,30000),pose5=windowValues(metrics.timedPoseIntervals,now,5000),render5=windowValues(metrics.timedRenderDurations,now,5000),rafWait5=windowValues(metrics.timedRafWaits,now,5000),serverPose5=windowValues(metrics.timedServerPoseGaps,now,5000),targetInterval=20,countOver=(values,limit)=>values.filter(value=>value>limit).length;
+  const frame5=windowValues(metrics.timedFrameIntervals,now,5000),frame30=windowValues(metrics.timedFrameIntervals,now,30000),pose5=windowValues(metrics.timedPoseIntervals,now,5000),render5=windowValues(metrics.timedRenderDurations,now,5000),rafWait5=windowValues(metrics.timedRafWaits,now,5000),serverPose5=windowValues(metrics.timedServerPoseGaps,now,5000),acqPublish5=windowValues(metrics.timedAcquisitionToPublish,now,5000),deliveryFrame5=windowValues(metrics.timedDeliveryToFrame,now,5000),acqFrame5=windowValues(metrics.timedAcquisitionToFrameLowerBound,now,5000),targetInterval=20,countOver=(values,limit)=>values.filter(value=>value>limit).length;
   return{
     incoming_pose_hz:metrics.poseCount/elapsed,
     incoming_pose_hz_5s:rollingRate(metrics.poseTimes,now,5000),incoming_pose_hz_30s:rollingRate(metrics.poseTimes,now,30000),
@@ -64,6 +70,9 @@ export function browserMetricsSummary(metrics,now=metrics.lastFrame??metrics.las
     server_pose_gap_max_ms_5s:serverPose5.length?Math.max(...serverPose5):null,
     server_pose_gaps_over_40ms_5s:countOver(serverPose5,40),server_pose_gaps_over_60ms_5s:countOver(serverPose5,60),server_pose_gaps_over_100ms_5s:countOver(serverPose5,100),
     browser_pose_gap_max_ms_5s:pose5.length?Math.max(...pose5):null,
+    acquisition_to_publish_p95_ms_5s:percentile(acqPublish5),acquisition_to_publish_max_ms_5s:acqPublish5.length?Math.max(...acqPublish5):null,
+    delivery_to_frame_p95_ms_5s:percentile(deliveryFrame5),delivery_to_frame_max_ms_5s:deliveryFrame5.length?Math.max(...deliveryFrame5):null,
+    acquisition_to_frame_lower_bound_p95_ms_5s:percentile(acqFrame5),acquisition_to_frame_lower_bound_max_ms_5s:acqFrame5.length?Math.max(...acqFrame5):null,
     render_mean_ms:mean(metrics.renderDurations),render_p95_ms:percentile(metrics.renderDurations),
     render_mean_ms_5s:mean(render5),render_p95_ms_5s:percentile(render5),render_p99_ms_5s:percentile(render5,.99),render_max_ms_5s:render5.length?Math.max(...render5):null,
     raf_callback_wait_p95_ms_5s:percentile(rafWait5),raf_callback_wait_max_ms_5s:rafWait5.length?Math.max(...rafWait5):null,
@@ -78,9 +87,9 @@ export function browserMetricsSummary(metrics,now=metrics.lastFrame??metrics.las
   };
 }
 
-export function recordIncomingPose(page,poseKey=null,now=performance.now(),transport=null,serverMono=null){
+export function recordIncomingPose(page,poseKey=null,now=performance.now(),transport=null,serverMono=null,acquisitionMono=null){
   if(!SUPPORTED_DIAGNOSTIC_PAGES.has(page))return;
-  const metrics=tracker(page);noteIncomingPose(metrics,now,poseKey,transport,serverMono);publish(page,metrics,now);
+  const metrics=tracker(page);noteIncomingPose(metrics,now,poseKey,transport,serverMono,acquisitionMono);publish(page,metrics,now);
 }
 
 export function recordRenderedFrame(page,values){

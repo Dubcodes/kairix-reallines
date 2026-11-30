@@ -127,7 +127,7 @@ console.log('editor math tests passed');
 
 {
   const metrics=createBrowserMetrics();
-  noteIncomingPose(metrics,0,'pose-1');noteIncomingPose(metrics,20,'pose-1');noteIncomingPose(metrics,40,'pose-2');
+  noteIncomingPose(metrics,0,'pose-1',null,1.020,1.000);noteIncomingPose(metrics,20,'pose-1',null,1.040,1.020);noteIncomingPose(metrics,40,'pose-2',null,1.060,1.040);
   noteRenderedFrame(metrics,{now:40,renderDurationMs:2,poseKey:'pose-1',poseValid:true,canvasWidth:1920,canvasHeight:1080,dpr:1});
   noteRenderedFrame(metrics,{now:60,renderDurationMs:4,poseKey:'pose-1',poseValid:true,canvasWidth:1920,canvasHeight:1080,dpr:1});
   noteRenderedFrame(metrics,{now:80,renderDurationMs:3,poseKey:'pose-2',poseValid:false,canvasWidth:1920,canvasHeight:1080,dpr:1});
@@ -142,6 +142,9 @@ console.log('editor math tests passed');
   assert.equal(summary.animation_frame_hz_5s,50);
   assert.equal(summary.incoming_pose_hz_5s,50);
   assert.equal(summary.presentation_timing_available,false);
+  assert.ok(Math.abs(summary.acquisition_to_publish_p95_ms_5s-20)<1e-9);
+  assert.ok(Math.abs(summary.delivery_to_frame_max_ms_5s-40)<1e-9);
+  assert.ok(Math.abs(summary.acquisition_to_frame_lower_bound_max_ms_5s-60)<1e-9);
   assert.equal(SUPPORTED_DIAGNOSTIC_PAGES.has('calibration'),false);
   assert.equal(poseIdentity({render_camera:{render_timestamp:12.5,interpolation_status:'OK',valid:true}}),'12.5:OK:valid');
   assert.equal(poseIdentity({render_camera:{pan:1}}),null);
