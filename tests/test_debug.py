@@ -49,6 +49,37 @@ class DebugRecorderCase(unittest.TestCase):
             finally:
                 recorder.close()
 
+    def test_old_debug_sessions_are_bounded_without_deleting_current_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "debug"
+            root.mkdir()
+            operator_data = Path(directory) / "profiles" / "camera.json"
+            operator_data.parent.mkdir()
+            operator_data.write_text("operator data", encoding="utf-8")
+            for number in range(5):
+                (root / f"20000101-00000{number}").mkdir()
+            recorder = DebugRecorder(Path(directory), session_retention=3, flush_interval=60)
+            try:
+                sessions = sorted(path for path in root.iterdir() if path.is_dir())
+                self.assertEqual(len(sessions), 3)
+                self.assertTrue(recorder.session_dir.exists())
+                self.assertFalse((root / "20000101-000000").exists())
+                self.assertEqual(operator_data.read_text(encoding="utf-8"), "operator data")
+            finally:
+                recorder.close()
+
+    def test_diagnostic_zip_retention_is_bounded_and_keeps_newest_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recorder = DebugRecorder(Path(directory), bundle_retention=2, flush_interval=60)
+            try:
+                bundles = [recorder.create_bundle([]) for _ in range(3)]
+                retained = sorted(Path(directory).glob("Kairix-RealLines-Diagnostics-*.zip"))
+                self.assertEqual(len(retained), 2)
+                self.assertFalse(bundles[0].exists())
+                self.assertTrue(bundles[-1].exists())
+            finally:
+                recorder.close()
+
 
 if __name__ == "__main__":
     unittest.main()

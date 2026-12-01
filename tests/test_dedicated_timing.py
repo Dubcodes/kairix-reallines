@@ -54,6 +54,23 @@ class AdoptTests(unittest.TestCase):
         adopt(store,state,identity)
         self.assertEqual(store.sample_count,1)
 
+    def test_fresh_reader_trees_transfer_ownership_without_recursive_copy(self):
+        store=FakeStore()
+        state={'producer_id':22,'generation':1,
+               'tracking':{'valid':True,'axes':{'pan':{'raw_count':7}}},
+               'camera':{'valid':True,'pan':12.0},
+               'zoom_fov':{'wide':{'relative_count':20},'tight':None}}
+        adopt(store,state,None)
+        self.assertIs(store.tracking,state['tracking'])
+        self.assertIs(store.camera,state['camera'])
+        self.assertIs(store.zoom_fov_mapping,state['zoom_fov'])
+        next_state={**state,'generation':2,
+                    'tracking':{'valid':True,'axes':{'pan':{'raw_count':8}}},
+                    'camera':{'valid':True,'pan':13.0},
+                    'zoom_fov':{'wide':{'relative_count':21},'tight':None}}
+        adopt(store,next_state,(22,1))
+        self.assertEqual(state['tracking']['axes']['pan']['raw_count'],7)
+
 
 class PublicationTests(unittest.IsolatedAsyncioTestCase):
     def test_missed_ticks_resume_on_future_boundary_without_backlog(self):

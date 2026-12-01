@@ -1,5 +1,6 @@
 import threading
 import unittest
+from unittest.mock import patch
 
 from app.performance import RuntimeProfiler
 
@@ -30,7 +31,7 @@ class RuntimeProfilerCase(unittest.TestCase):
 
     def test_stall_gc_overlap_is_timestamped_and_bounded(self):
         profiler = RuntimeProfiler(capacity=32)
-        profiler._gc_intervals.append((10.0, 10.05, 50.0))
+        profiler._gc_intervals.append((10.0, 10.05, 50.0, 2, 41, 0))
         profiler.record_stall("acquisition", 10.06, 70)
         profiler.record_stall("publication", 12.0, 30)
         profiler.record_stall("acquisition", 13.0, 2)
@@ -38,7 +39,23 @@ class RuntimeProfilerCase(unittest.TestCase):
         self.assertEqual(len(events), 2)
         self.assertTrue(events[0]["gc_overlapping"])
         self.assertEqual(events[0]["gc_overlap_durations_ms"], [50.0])
+        self.assertEqual(events[0]["gc_overlap_generations"], [2])
+        self.assertEqual(events[0]["gc_overlap_collected"], [41])
         self.assertFalse(events[1]["gc_overlapping"])
+
+    def test_gc_generation_counts_and_pause_timestamps_are_reported(self):
+        profiler = RuntimeProfiler(capacity=32)
+        with patch("app.performance.time.perf_counter", side_effect=[20.0, 20.125]):
+            profiler._gc_callback("start", {"generation": 2})
+            profiler._gc_callback("stop", {"generation": 2, "collected": 17, "uncollectable": 1})
+        gc_status = profiler.snapshot()["garbage_collection"]
+        self.assertEqual(gc_status["by_generation"][2], {
+            "generation": 2, "collections": 1, "collected": 17, "uncollectable": 1,
+        })
+        self.assertEqual(gc_status["recent_pauses"][-1], {
+            "started_mono": 20.0, "ended_mono": 20.125, "duration_ms": 125.0,
+            "generation": 2, "collected": 17, "uncollectable": 1,
+        })
 
     def test_non_finite_gauges_are_rejected(self):
         profiler = RuntimeProfiler()
@@ -52,7 +69,7 @@ class RuntimeProfilerCase(unittest.TestCase):
         def invoke_while_owned():
             with profiler._lock:
                 profiler._gc_callback("start", {})
-                profiler._gc_callback("stop", {"uncollectable": 2})
+                profiler._gc_callback("stop", {"generation": 1, "collected": 3, "uncollectable": 2})
             completed.set()
 
         thread = threading.Thread(target=invoke_while_owned, daemon=True)

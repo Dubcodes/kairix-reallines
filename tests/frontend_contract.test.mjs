@@ -23,6 +23,25 @@ import {withoutObservation,replaceObservation,nudgeDotPointPx,pinnedObservation,
 import {mergeOrderedFullState,mergeOrderedPose} from '../app/static/js/pose_order.js';
 import {buildDemoPreflight} from '../app/static/js/demo_preflight.js';
 import {applyDevelopmentPresentation,effectiveProvisionalGraphics} from '../app/static/js/development_presentation.js';
+import {storeLocalSummary} from '../app/static/js/browser_metrics.js';
+
+test('browser metrics replace legacy per-load keys with one bounded page key',()=>{
+  const values=new Map([
+    ['kairix.browser_metrics.gfx.old-client','old'],
+    ['kairix.browser_metrics.preview.other-client','keep'],
+  ]);
+  globalThis.localStorage={
+    get length(){return values.size;},
+    key(index){return [...values.keys()][index]??null;},
+    setItem(key,value){values.set(key,value);},
+    removeItem(key){values.delete(key);},
+  };
+  storeLocalSummary('gfx',{incoming_pose_hz_5s:50});
+  assert.equal(values.has('kairix.browser_metrics.gfx.old-client'),false);
+  assert.equal(values.has('kairix.browser_metrics.preview.other-client'),true);
+  assert.deepEqual(JSON.parse(values.get('kairix.browser_metrics.gfx')),{incoming_pose_hz_5s:50});
+  delete globalThis.localStorage;
+});
 
 test('older full state cannot roll back a newer pose',()=>{
   const current={pose_sequence:12,camera:{pan:12},tracking:{axes:{pan:{raw:12}}},scene:{background:'old'}};

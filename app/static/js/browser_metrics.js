@@ -1,4 +1,5 @@
 const trackers=new Map();
+const cleanedLocalMetricPages=new Set();
 export const SUPPORTED_DIAGNOSTIC_PAGES=new Set(['gfx','preview','control']);
 const limited=(values,value,limit=240)=>{values.push(value);if(values.length>limit)values.shift();};
 const percentile=(values,p=.95)=>{if(!values.length)return null;const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.min(sorted.length-1,Math.floor((sorted.length-1)*p))];};
@@ -100,13 +101,28 @@ export function recordRenderedFrame(page,values){
 const browserInstanceIdentity=(globalThis.crypto?.randomUUID?.()||`client-${Math.random().toString(36).slice(2)}`).replaceAll(':','-');
 function clientIdentity(){return browserInstanceIdentity;}
 
+export function storeLocalSummary(page,summary){
+  try{
+    if(!cleanedLocalMetricPages.has(page)){
+      const legacyPrefix=`kairix.browser_metrics.${page}.`;
+      const stale=[];
+      for(let index=0;index<localStorage.length;index+=1){const key=localStorage.key(index);if(key?.startsWith(legacyPrefix))stale.push(key);}
+      for(const key of stale)localStorage.removeItem(key);
+      cleanedLocalMetricPages.add(page);
+    }
+    // Engineering reads this single stable key. Per-browser UUID keys were
+    // never consumed and accumulated across every page reload.
+    localStorage.setItem(`kairix.browser_metrics.${page}`,JSON.stringify(summary));
+  }catch(_error){}
+}
+
 export function setBrowserTransport(page,mode){if(SUPPORTED_DIAGNOSTIC_PAGES.has(page))tracker(page).transportMode=String(mode||'unknown').slice(0,32);}
 
 function publish(page,metrics,now){
   if(!SUPPORTED_DIAGNOSTIC_PAGES.has(page))return;
   if(now-metrics.lastPublish<1000)return;metrics.lastPublish=now;
   const summary=browserMetricsSummary(metrics,now);
-  try{localStorage.setItem(`kairix.browser_metrics.${page}.${clientIdentity()}`,JSON.stringify(summary));localStorage.setItem(`kairix.browser_metrics.${page}`,JSON.stringify(summary));}catch(_error){}
+  storeLocalSummary(page,summary);
   if(now-metrics.lastRemotePublish<5000)return;metrics.lastRemotePublish=now;
   const label=new URLSearchParams(location.search).get('metrics_name')||'';
   fetch('/api/browser-metrics',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,body:JSON.stringify({client_id:clientIdentity(),page,label,metrics:summary})}).catch(()=>{});

@@ -11,7 +11,6 @@ import os
 import time
 from contextlib import nullcontext
 from pathlib import Path
-from copy import deepcopy
 
 from .tracking_mmap import TrackingMmapError
 from .native_pose import LatestPoseReader, NativePoseError
@@ -53,13 +52,16 @@ def adopt(store, state, last_identity):
         # Never interpolate across two producer lifetimes.
         store.pose_history.reset('dedicated tracking producer changed')
         store._pose_reference_key = None
-    store.tracking = deepcopy(state['tracking'])
-    store.camera = deepcopy(state['camera'])
+    # TrackingReader returns a fresh json.loads() tree on every read. Transfer
+    # ownership into the store instead of recursively copying the same rich
+    # state again at 50 Hz; nothing else retains or mutates this reader result.
+    store.tracking = state['tracking']
+    store.camera = state['camera']
     # A local operator Zoom endpoint edit can be awaiting owner ACK. While
     # that transaction is in flight, do not overwrite its pending calibration
     # with an older owner snapshot (the owner token is still the old token).
     if not getattr(store, '_dedicated_config_syncing', False):
-        store.zoom_fov_mapping = deepcopy(state['zoom_fov'])
+        store.zoom_fov_mapping = state['zoom_fov']
     store._refresh_pose_reference_and_sample()
     return identity
 

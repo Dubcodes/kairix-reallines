@@ -23,10 +23,10 @@ class RuntimeProfiler:
         self._loop_ticks: dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=self.capacity))
         self._loop_targets: dict[str, float] = {}
         self._missed_deadlines: dict[str, int] = defaultdict(int)
-        self._gc_started: float | None = None
+        self._gc_started: tuple[float, int] | None = None
         # Append-only bounded timeline. Never acquire the profiler's main lock
         # inside a GC callback: callbacks can run while that lock is held.
-        self._gc_intervals: deque[tuple[float, float, float]] = deque(maxlen=256)
+        self._gc_intervals: deque[tuple[float, float, float, int, int, int]] = deque(maxlen=256)
         self._stall_events: deque[dict[str, Any]] = deque(maxlen=128)
         # gc.callbacks run synchronously at arbitrary Python allocation points,
         # including while this profiler's ordinary lock is owned.  Keep the
@@ -39,6 +39,9 @@ class RuntimeProfiler:
         self._gc_pause_count = 0
         self._gc_collections = 0
         self._gc_uncollectable = 0
+        self._gc_collections_by_generation = [0, 0, 0]
+        self._gc_collected_by_generation = [0, 0, 0]
+        self._gc_uncollectable_by_generation = [0, 0, 0]
         self._gc_installed = False
         self._cpu_wall_started = time.perf_counter()
         self._cpu_process_started = time.process_time()
@@ -77,18 +80,28 @@ class RuntimeProfiler:
 
     def _gc_callback(self, phase: str, info: dict[str, Any]) -> None:
         if phase == "start":
-            self._gc_started = time.perf_counter()
+            self._gc_started = (time.perf_counter(), int(info.get("generation", -1)))
             return
         started, self._gc_started = self._gc_started, None
         if started is not None:
+            begun, started_generation = started
             finished = time.perf_counter()
-            duration_ms = (finished - started) * 1000.0
+            generation = int(info.get("generation", started_generation))
+            collected = int(info.get("collected", 0) or 0)
+            uncollectable = int(info.get("uncollectable", 0) or 0)
+            duration_ms = (finished - begun) * 1000.0
             # perf_counter() and monotonic() share a clock on CPython; using
             # monotonic timestamps lets scheduler events correlate with GC.
-            self._gc_intervals.append((started, finished, duration_ms))
+            self._gc_intervals.append(
+                (begun, finished, duration_ms, generation, collected, uncollectable)
+            )
             self._gc_pauses[self._gc_pause_index] = duration_ms
             self._gc_pause_index = (self._gc_pause_index + 1) % self.capacity
             self._gc_pause_count = min(self.capacity, self._gc_pause_count + 1)
+            if 0 <= generation < 3:
+                self._gc_collections_by_generation[generation] += 1
+                self._gc_collected_by_generation[generation] += collected
+                self._gc_uncollectable_by_generation[generation] += uncollectable
         self._gc_collections += 1
         self._gc_uncollectable += int(info.get("uncollectable", 0) or 0)
 
@@ -105,8 +118,8 @@ class RuntimeProfiler:
         gc_intervals = tuple(self._gc_intervals)
         start = actual_mono - lateness_ms / 1000.0
         matching = [
-            (round((ended - begun) * 1000.0, 3), round(ended, 6))
-            for begun, ended, _duration in gc_intervals
+            (round(duration, 3), round(begun, 6), round(ended, 6), generation, collected)
+            for begun, ended, duration, generation, collected, _uncollectable in gc_intervals
             if begun <= actual_mono and ended >= start
         ]
         self._stall_events.append({
@@ -115,7 +128,10 @@ class RuntimeProfiler:
             "late_ms": round(lateness_ms, 3),
             "gc_overlapping": bool(matching),
             "gc_overlap_durations_ms": [event[0] for event in matching[-8:]],
-            "gc_overlap_ends_mono": [event[1] for event in matching[-8:]],
+            "gc_overlap_starts_mono": [event[1] for event in matching[-8:]],
+            "gc_overlap_ends_mono": [event[2] for event in matching[-8:]],
+            "gc_overlap_generations": [event[3] for event in matching[-8:]],
+            "gc_overlap_collected": [event[4] for event in matching[-8:]],
         })
 
     def install_gc_monitoring(self) -> None:
@@ -155,6 +171,7 @@ class RuntimeProfiler:
             missed = dict(self._missed_deadlines)
         gc_collections = self._gc_collections
         gc_uncollectable = self._gc_uncollectable
+        gc_intervals = tuple(self._gc_intervals)
         gc_count, gc_index = self._gc_pause_count, self._gc_pause_index
         if gc_count < self.capacity:
             gc_pauses = list(self._gc_pauses[:gc_count])
@@ -189,6 +206,27 @@ class RuntimeProfiler:
             "garbage_collection": {
                 "collections_since_monitor_start": gc_collections,
                 "uncollectable_since_monitor_start": gc_uncollectable,
+                "by_generation": [
+                    {
+                        "generation": generation,
+                        "collections": self._gc_collections_by_generation[generation],
+                        "collected": self._gc_collected_by_generation[generation],
+                        "uncollectable": self._gc_uncollectable_by_generation[generation],
+                    }
+                    for generation in range(3)
+                ],
+                "recent_pauses": [
+                    {
+                        "started_mono": round(begun, 6),
+                        "ended_mono": round(ended, 6),
+                        "duration_ms": round(duration, 3),
+                        "generation": generation,
+                        "collected": collected,
+                        "uncollectable": uncollectable,
+                    }
+                    for begun, ended, duration, generation, collected, uncollectable
+                    in gc_intervals[-64:]
+                ],
                 "monitoring": self._gc_installed,
             },
             "window_capacity": self.capacity,

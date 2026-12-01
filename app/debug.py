@@ -20,13 +20,22 @@ class DebugRecorder:
     """Heavy, append-only debugging intended for development and field diagnostics."""
 
     def __init__(self, data_dir: Path, *, queue_capacity: int = 4096,
-                 flush_interval: float = 1.0, max_file_bytes: int = 2_000_000) -> None:
+                 flush_interval: float = 1.0, max_file_bytes: int = 2_000_000,
+                 session_retention: int | None = None,
+                 bundle_retention: int | None = None) -> None:
         self.data_dir = data_dir
         self.debug_root = data_dir / "debug"
         self.debug_root.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         self.session_dir = self.debug_root / stamp
         self.session_dir.mkdir(parents=True, exist_ok=True)
+        self._session_retention = self._retention_value(
+            session_retention, "KAIRIX_DEBUG_SESSION_RETENTION", 10
+        )
+        self._bundle_retention = self._retention_value(
+            bundle_retention, "KAIRIX_DIAGNOSTIC_BUNDLE_RETENTION", 5
+        )
+        self._prune_debug_sessions()
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
         self._file_lock = threading.Lock()
@@ -42,6 +51,37 @@ class DebugRecorder:
         self._thread = threading.Thread(target=self._flush_loop, name="reallines-debug-flush", daemon=True)
         self._thread.start()
         atexit.register(self.close)
+
+    @staticmethod
+    def _retention_value(value: int | None, environment: str, default: int) -> int:
+        raw = os.getenv(environment) if value is None else value
+        try:
+            return max(1, min(1000, int(default if raw is None else raw)))
+        except (TypeError, ValueError):
+            return default
+
+    def _prune_debug_sessions(self) -> None:
+        sessions = sorted(
+            path for path in self.debug_root.iterdir()
+            if path.is_dir() and path != self.session_dir
+        )
+        keep_previous = max(0, self._session_retention - 1)
+        for path in sessions[:max(0, len(sessions) - keep_previous)]:
+            try:
+                shutil.rmtree(path)
+            except OSError:
+                pass
+
+    def _prune_diagnostic_bundles(self) -> None:
+        bundles = sorted(
+            self.data_dir.glob("Kairix-RealLines-Diagnostics-*.zip"),
+            key=lambda path: (path.stat().st_mtime_ns, path.name),
+        )
+        for path in bundles[:max(0, len(bundles) - self._bundle_retention)]:
+            try:
+                path.unlink()
+            except OSError:
+                pass
 
     def _record(self, filename: str, event: str, payload: dict[str, Any] | None = None) -> None:
         if not self.enabled:
@@ -127,6 +167,8 @@ class DebugRecorder:
             "dropped_events": dropped, "written_events": self._written_events,
             "flush_interval_seconds": self._flush_interval,
             "max_file_bytes": self._max_file_bytes,
+            "debug_session_retention": self._session_retention,
+            "diagnostic_bundle_retention": self._bundle_retention,
             "sudden_power_loss_may_lose_pending": pending > 0,
         }
 
@@ -188,5 +230,6 @@ class DebugRecorder:
                             zf.write(child, arcname=f"state/{path.name}/{child.relative_to(path)}")
                 elif path.exists() and path.is_file():
                     zf.write(path, arcname=f"state/{path.name}")
+        self._prune_diagnostic_bundles()
         self.app("diagnostic_bundle_created", path=str(bundle))
         return bundle

@@ -130,3 +130,21 @@ class WebSocketOutputCase(unittest.IsolatedAsyncioTestCase):
         finally:
             for output in outputs:
                 await output.stop()
+
+    async def test_repeated_registration_cleans_up_clients_outputs_and_tasks(self):
+        owner = SimpleNamespace(
+            clients=set(), client_outputs={}, runtime_profiler=None,
+            debug=SimpleNamespace(error=lambda *_args, **_kwargs: None),
+        )
+        baseline_tasks = set(asyncio.all_tasks())
+        for _ in range(100):
+            socket = FakeSocket()
+            output = StateStore.register_websocket(owner, socket)
+            self.assertIn(output.task, asyncio.all_tasks())
+            await StateStore.unregister_websocket(owner, socket)
+            self.assertIsNone(output.task)
+
+        await asyncio.sleep(0)
+        self.assertEqual(owner.clients, set())
+        self.assertEqual(owner.client_outputs, {})
+        self.assertEqual(set(asyncio.all_tasks()), baseline_tasks)
